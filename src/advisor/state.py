@@ -48,6 +48,7 @@ FEATURE_FIELDS = (
     "index_scans_observed",
     "index_size_bytes",
     "workload_write_rate",
+    "column_write_rate",
 )
 
 IDENTIFIER_FIELDS = ("scenario_id", "table", "column")

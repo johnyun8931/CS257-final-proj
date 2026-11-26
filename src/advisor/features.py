@@ -20,6 +20,7 @@ Fields collected (the shared decision-state, see docs/experiment-spec.md):
     index_scans_observed — idx_scan from pg_stat_user_indexes (0 if absent)
     index_size_bytes     — pg_relation_size of the index    (0 if absent)
     workload_write_rate  — write fraction of the mix (shared across candidates)
+    column_write_rate    — fraction of the mix that writes THIS candidate's column
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class CandidateFeatures:
     index_scans_observed: int
     index_size_bytes: int
     workload_write_rate: float
+    column_write_rate: float        # fraction of the mix that WRITES this candidate's column
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -315,6 +317,7 @@ def _extract_with_conn(
         index_scans_observed=scans,
         index_size_bytes=size_bytes,
         workload_write_rate=workload_write_rate(workload, mix),
+        column_write_rate=workload.column_write_rate(mix, candidate.table, candidate.column),
     )
 
 

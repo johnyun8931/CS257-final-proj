@@ -25,6 +25,7 @@ def _features(*, index_exists: bool) -> CandidateFeatures:
         index_scans_observed=7 if index_exists else 0,
         index_size_bytes=4096 if index_exists else 0,
         workload_write_rate=0.2,
+        column_write_rate=0.05,
     )
 
 

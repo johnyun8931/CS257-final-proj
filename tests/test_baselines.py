@@ -22,6 +22,7 @@ def _feats(**overrides) -> CandidateFeatures:
         index_scans_observed=0,
         index_size_bytes=0,
         workload_write_rate=0.2,
+        column_write_rate=0.1,
     )
     base.update(overrides)
     return CandidateFeatures(**base)

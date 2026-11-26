@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from advisor.workload import READ, WRITE, Workload, explain_ok
+from advisor.workload import READ, WRITE, Workload, explain_ok, template_writes_column
 
 
 @pytest.fixture(scope="module")
@@ -63,3 +63,30 @@ def test_every_template_explains_ok(workload, test_db):
     rng = random.Random(42)
     for name in workload.templates:
         assert explain_ok(workload, name, test_db, rng=rng)
+
+
+def test_template_writes_column_detection(workload):
+    # INSERT into orders touches every orders column (and its indexes).
+    ins = workload.templates["write_insert_order"]
+    assert template_writes_column(ins, "orders", "customer_id") is True
+    assert template_writes_column(ins, "orders", "status") is True
+    # UPDATE orders SET status writes status, NOT customer_id.
+    upd = workload.templates["write_update_order_status"]
+    assert template_writes_column(upd, "orders", "status") is True
+    assert template_writes_column(upd, "orders", "customer_id") is False
+    # A read never writes.
+    rd = workload.templates["read_orders_by_status"]
+    assert template_writes_column(rd, "orders", "status") is False
+
+
+def test_column_write_rate_distinguishes_columns(workload):
+    # In the baseline mix, orders.customer_id is written only by inserts, while
+    # orders.status is written by both inserts and the status UPDATE. So the
+    # column_write_rate for status must be >= that for customer_id, and both
+    # must be <= the overall write fraction.
+    _read, write_frac = workload.read_write_ratio("baseline")
+    cust = workload.column_write_rate("baseline", "orders", "customer_id")
+    status = workload.column_write_rate("baseline", "orders", "status")
+    assert 0.0 <= cust <= write_frac + 1e-9
+    assert 0.0 <= status <= write_frac + 1e-9
+    assert status >= cust  # status is written by more templates than customer_id

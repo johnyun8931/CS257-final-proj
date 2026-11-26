@@ -12,6 +12,7 @@ DB-touching helper, :func:`explain_ok`, is optional and used by DB-backed tests.
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -116,6 +117,28 @@ class Workload:
                 out.add((ref["table"], ref["column"], ref["clause"]))
         return out
 
+    # ----------------------- write-column analysis --------------------------
+    def column_write_rate(self, name: str, table: str, column: str) -> float:
+        """Fraction of the mix (by normalized weight) that WRITES ``table.column``.
+
+        A write template writes a column if it INSERTs into the table (an insert
+        touches every column, and therefore every index on the table) or if it
+        UPDATEs that specific column (``SET <column> = ...``). Reads never write.
+
+        This is the signal that drives index *maintenance* cost: an index only
+        adds write overhead when a statement writes its column. It is distinct
+        from the overall ``workload_write_rate`` because e.g. an UPDATE of
+        ``orders.status`` does not touch an index on ``orders.customer_id``.
+        """
+        rate = 0.0
+        for wt in self.mix(name):
+            tmpl = wt.template
+            if tmpl.kind != WRITE:
+                continue
+            if table in tmpl.tables and template_writes_column(tmpl, table, column):
+                rate += wt.weight
+        return rate
+
     # --------------------------- instance rendering --------------------------
     def generate_instance(
         self,
@@ -150,6 +173,31 @@ class Workload:
         rows = [(wt.template.name, wt.template.kind, wt.weight) for wt in self.mix(name)]
         rows.sort(key=lambda r: r[2], reverse=True)
         return rows
+
+
+# ----------------------------- write-column parsing -----------------------------
+_INSERT_RE = re.compile(r"insert\s+into\s+(\w+)", re.IGNORECASE)
+_UPDATE_RE = re.compile(r"update\s+(\w+)\s+set\s+(.*?)\s+where", re.IGNORECASE | re.DOTALL)
+
+
+def template_writes_column(tmpl: Template, table: str, column: str) -> bool:
+    """True if the write template modifies ``table.column``.
+
+    - INSERT INTO <table> ... : touches every column/index on <table>, so any
+      index on a column of <table> pays maintenance -> counts as writing it.
+    - UPDATE <table> SET <col> = ... : writes only the columns in the SET list.
+    - Anything else / reads: does not write the column.
+    """
+    sql = tmpl.sql
+    m = _INSERT_RE.search(sql)
+    if m and m.group(1).lower() == table.lower():
+        return True
+    u = _UPDATE_RE.search(sql)
+    if u and u.group(1).lower() == table.lower():
+        set_clause = u.group(2).lower()
+        # Match the column as an assignment target: "<column> =".
+        return bool(re.search(rf"\b{re.escape(column.lower())}\s*=", set_clause))
+    return False
 
 
 # ----------------------------- parameter generators -----------------------------

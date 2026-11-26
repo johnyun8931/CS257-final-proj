@@ -39,6 +39,18 @@ SCENARIOS_YAML = CONFIG_DIR / "scenarios.yaml"
 START_ABSENT = "absent"
 START_PRESENT = "present"
 
+# Workload archetypes — the regime that determines whether an index decisively
+# matters (see research/SYNTHESIS + the diversity experiments):
+#   blended       : the realistic named mix (ambiguous / near-tie middle)
+#   focused_read  : reads dominated by queries that USE the candidate's column
+#                   -> index decisively helps -> confident CREATE / KEEP
+#   write_indexed : writes dominated by updates to the candidate's column
+#                   -> index decisively costs -> confident NO-OP / DROP
+ARCH_BLENDED = "blended"
+ARCH_FOCUSED_READ = "focused_read"
+ARCH_WRITE_INDEXED = "write_indexed"
+ARCHETYPES = (ARCH_BLENDED, ARCH_FOCUSED_READ, ARCH_WRITE_INDEXED)
+
 
 @dataclass(frozen=True)
 class Scenario:
@@ -47,6 +59,9 @@ class Scenario:
     ``scenario_id`` is stable for a given factor combination so regeneration is
     idempotent. ``weight_overrides`` holds the concrete per-template weight
     jitter so the exact mix used is reproducible without re-deriving it.
+    ``archetype`` selects the workload regime (see ARCHETYPES); the concrete
+    per-candidate mix for a non-blended archetype is materialized at label time
+    because it depends on the candidate's column.
     """
 
     scenario_id: str
@@ -55,6 +70,7 @@ class Scenario:
     start_state: str               # START_ABSENT or START_PRESENT
     scale: float                   # miniaturized DB scale factor
     seed: int                      # data seed for this scenario
+    archetype: str = ARCH_BLENDED  # workload regime
     weight_overrides: dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
@@ -72,6 +88,7 @@ class ScenarioConfig:
     scales: list[float]
     seeds_per_combo: int           # distinct data seeds per factor combination
     jitter: float                  # max fractional perturbation of a weight
+    archetypes: list[str]          # workload regimes to enumerate
 
     @classmethod
     def load(cls, path: Path = SCENARIOS_YAML) -> ScenarioConfig:
@@ -84,6 +101,7 @@ class ScenarioConfig:
             scales=[float(s) for s in raw["scales"]],
             seeds_per_combo=int(raw["seeds_per_combo"]),
             jitter=float(raw["jitter"]),
+            archetypes=list(raw.get("archetypes", list(ARCHETYPES))),
         )
 
 
@@ -111,36 +129,40 @@ def generate(
     scenarios: list[Scenario] = []
     for mix in cfg.base_mixes:
         for variant in range(cfg.mix_variants + 1):   # variant 0 == unperturbed
-            for start_state in cfg.start_states:
-                for scale in cfg.scales:
-                    for s in range(cfg.seeds_per_combo):
-                        # Derive a stable per-scenario seed from the factors.
-                        combo_key = f"{mix}:{variant}:{start_state}:{scale}:{s}"
-                        rng = random.Random(f"{cfg.master_seed}:{combo_key}")
-                        seed = rng.randint(1, 2**31 - 1)
-
-                        if variant == 0:
-                            overrides: dict[str, float] = {}
-                        else:
-                            overrides = _jittered_weights(
-                                base_mix_weights[mix], cfg.jitter, rng
+            for archetype in cfg.archetypes:
+                for start_state in cfg.start_states:
+                    for scale in cfg.scales:
+                        for s in range(cfg.seeds_per_combo):
+                            # Stable per-scenario seed derived from the factors.
+                            combo_key = (
+                                f"{mix}:{variant}:{archetype}:{start_state}:{scale}:{s}"
                             )
+                            rng = random.Random(f"{cfg.master_seed}:{combo_key}")
+                            seed = rng.randint(1, 2**31 - 1)
 
-                        scenario_id = (
-                            f"{mix}-v{variant}-{start_state}"
-                            f"-s{_scale_tag(scale)}-{s}"
-                        )
-                        scenarios.append(
-                            Scenario(
-                                scenario_id=scenario_id,
-                                mix=mix,
-                                mix_variant=variant,
-                                start_state=start_state,
-                                scale=scale,
-                                seed=seed,
-                                weight_overrides=overrides,
+                            if variant == 0:
+                                overrides: dict[str, float] = {}
+                            else:
+                                overrides = _jittered_weights(
+                                    base_mix_weights[mix], cfg.jitter, rng
+                                )
+
+                            scenario_id = (
+                                f"{mix}-v{variant}-{archetype}-{start_state}"
+                                f"-s{_scale_tag(scale)}-{s}"
                             )
-                        )
+                            scenarios.append(
+                                Scenario(
+                                    scenario_id=scenario_id,
+                                    mix=mix,
+                                    mix_variant=variant,
+                                    start_state=start_state,
+                                    scale=scale,
+                                    seed=seed,
+                                    archetype=archetype,
+                                    weight_overrides=overrides,
+                                )
+                            )
     scenarios.sort(key=lambda sc: sc.scenario_id)
     return scenarios
 
@@ -155,6 +177,7 @@ def breakdown(scenarios: list[Scenario]) -> dict[str, dict[str, int]]:
     out: dict[str, dict[str, int]] = {
         "mix": {},
         "mix_variant": {},
+        "archetype": {},
         "start_state": {},
         "scale": {},
     }
@@ -163,6 +186,7 @@ def breakdown(scenarios: list[Scenario]) -> dict[str, dict[str, int]]:
         out["mix_variant"][str(sc.mix_variant)] = (
             out["mix_variant"].get(str(sc.mix_variant), 0) + 1
         )
+        out["archetype"][sc.archetype] = out["archetype"].get(sc.archetype, 0) + 1
         out["start_state"][sc.start_state] = out["start_state"].get(sc.start_state, 0) + 1
         out["scale"][str(sc.scale)] = out["scale"].get(str(sc.scale), 0) + 1
     return out

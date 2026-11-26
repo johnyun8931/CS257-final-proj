@@ -49,10 +49,17 @@ from advisor.labeler import (  # noqa: E402
     drop_index,
     label_candidate,
 )
-from advisor.scenarios import Scenario, ScenarioConfig, generate  # noqa: E402
+from advisor.scenarios import (  # noqa: E402
+    ARCH_BLENDED,
+    ARCH_FOCUSED_READ,
+    ARCH_WRITE_INDEXED,
+    Scenario,
+    ScenarioConfig,
+    generate,
+)
 from advisor.sensitivity import analyze  # noqa: E402
 from advisor.state import build_state  # noqa: E402
-from advisor.workload import Workload  # noqa: E402
+from advisor.workload import WRITE, Template, Workload  # noqa: E402
 
 # Train/test holdout by mix: the shifted mix is the held-out test set so train
 # and test never share a workload template emphasis.
@@ -64,6 +71,84 @@ def _effective_mix_weights(workload: Workload, scenario: Scenario) -> dict[str, 
     if scenario.weight_overrides:
         return dict(scenario.weight_overrides)
     return {wt.template.name: wt.weight for wt in workload.mix(scenario.mix)}
+
+
+def _reads_using_column(workload: Workload, table: str, column: str) -> list[str]:
+    """Names of READ templates whose indexable refs touch ``table.column``."""
+    out = []
+    for name, tmpl in workload.templates.items():
+        if tmpl.kind == WRITE:
+            continue
+        if any(ref["table"] == table and ref["column"] == column
+               for ref in tmpl.indexable):
+            out.append(name)
+    return out
+
+
+def _update_column_template(table: str, column: str) -> Template:
+    """Synthesize an UPDATE that writes ``table.column`` (FK-safe via int_bounds).
+
+    Updating the indexed column makes every such write pay index maintenance,
+    which is what produces a decisive NO-OP/DROP label (the index is costly).
+    The WHERE key and the SET value both use existing-id generators so replay's
+    referential int_bounds keep the statement valid on a miniaturized DB.
+    """
+    # Pick a plausible WHERE primary key per table.
+    pk = {"orders": "order_id", "customers": "customer_id",
+          "order_items": "order_item_id"}.get(table, f"{table}_id")
+    # Generators: write a valid value into the column; filter by the table PK.
+    # For id-like columns use int generators (bounded at replay time); for other
+    # columns reuse a broad range (selectivity is irrelevant for a write).
+    val_gen = {"generator": "int", "low": 1, "high": 1_000_000}
+    key_gen = {"generator": "int", "low": 1, "high": 1_000_000}
+    return Template(
+        name=f"write_update_{table}_{column}",
+        kind=WRITE,
+        sql=f"UPDATE {table} SET {column} = %({column})s WHERE {pk} = %({pk})s",
+        params={column: val_gen, pk: key_gen},
+        tables=[table],
+        indexable=[],
+    )
+
+
+def candidate_workload(
+    base: Workload, scenario: Scenario, candidate,
+) -> tuple[Workload, str]:
+    """Return the (Workload, mix_name) to use for ``candidate`` in ``scenario``.
+
+    - blended: the scenario's named mix on the base workload (realistic middle).
+    - focused_read: a mix dominated by reads that USE the candidate's column
+      (index decisively helps -> confident CREATE/KEEP).
+    - write_indexed: a mix dominated by updates to the candidate's column
+      (index decisively costs -> confident NO-OP/DROP).
+
+    Non-blended archetypes fall back to blended if the candidate has no matching
+    read template (so every candidate always has a valid workload).
+    """
+    arch = scenario.archetype
+    if arch == ARCH_BLENDED:
+        return base, scenario.mix
+
+    reads = _reads_using_column(base, candidate.table, candidate.column)
+    if arch == ARCH_FOCUSED_READ:
+        if not reads:
+            return base, scenario.mix
+        # 90% the matching read(s), 10% a light write for realism.
+        weights = {r: round(90 / len(reads), 3) for r in reads}
+        weights["write_update_order_status"] = 10
+        return Workload(base.templates, {"focused_read": weights}), "focused_read"
+
+    if arch == ARCH_WRITE_INDEXED:
+        upd = _update_column_template(candidate.table, candidate.column)
+        templates = dict(base.templates)
+        templates[upd.name] = upd
+        weights = {upd.name: 90}
+        # 10% a matching read so the index still has some read value to weigh.
+        if reads:
+            weights[reads[0]] = 10
+        return Workload(templates, {"write_indexed": weights}), "write_indexed"
+
+    return base, scenario.mix
 
 
 def _seed_scenario_db(cfg: DBConfig, scenario: Scenario) -> None:
@@ -99,9 +184,14 @@ def label_scenario(
 
     out: list[tuple[CandidateLabel, dict, dict]] = []
     for candidate in candidate_set.candidates:
+        # Per-candidate workload: archetype determines whether the index
+        # decisively matters (focused_read / write_indexed) or is ambiguous
+        # (blended). This is what produces confident labels across all actions.
+        cand_wl, cand_mix = candidate_workload(workload, scenario, candidate)
+
         _set_start_state(cfg, candidate, start_present)
         label = label_candidate(
-            workload, scenario.mix, candidate, cfg,
+            cand_wl, cand_mix, candidate, cfg,
             start_index_exists=start_present,
             repeats=repeats, queries_per_pass=queries_per_pass,
             seed=scenario.seed,
@@ -112,7 +202,7 @@ def label_scenario(
         _set_start_state(cfg, candidate, start_present)
         with connect(cfg) as conn:
             feats = extract(
-                workload, scenario.mix, candidate, cfg, conn=conn,
+                cand_wl, cand_mix, candidate, cfg, conn=conn,
                 warm_usage=True, seed=scenario.seed,
             )
         state = build_state(scenario.scenario_id, feats)
@@ -127,6 +217,7 @@ def _csv_row(scenario, state, label: CandidateLabel) -> dict:
     row = dict(state.tabular_row())
     row["mix"] = scenario.mix
     row["mix_variant"] = scenario.mix_variant
+    row["archetype"] = scenario.archetype
     row["start_state"] = scenario.start_state
     row["scale"] = scenario.scale
     row["reference_action"] = label.reference_action
@@ -307,6 +398,7 @@ def _features_from_row(r: dict):
         index_scans_observed=int(f("index_scans_observed")),
         index_size_bytes=int(f("index_size_bytes")),
         workload_write_rate=f("workload_write_rate"),
+        column_write_rate=f("column_write_rate"),
     )
 
 
