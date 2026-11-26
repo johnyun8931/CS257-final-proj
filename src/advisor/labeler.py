@@ -67,7 +67,16 @@ class ActionOutcome:
 
 @dataclass(frozen=True)
 class CandidateLabel:
-    """The reference label for one (scenario, candidate)."""
+    """The reference label for one (scenario, candidate).
+
+    Beyond the hard ``reference_action``, the label carries a **differential
+    benefit** and a **continuous confidence**, so downstream training can weight
+    or soft-label each decision by how trustworthy it is (see research/SYNTHESIS
+    Upgrade A). This directly addresses the near-tie problem: a decision whose
+    best action barely beats the alternative within measurement noise gets a low
+    confidence / near-zero benefit and can be down-weighted instead of being
+    treated as a hard label.
+    """
 
     table: str
     column: str
@@ -77,6 +86,13 @@ class CandidateLabel:
     confident: bool                 # True => expected; False => gold distribution
     probabilities: dict[str, float] # over allowed_actions; one-hot when confident
     outcomes: dict[str, ActionOutcome]
+    benefit_delta: float            # score(next-best) - score(best); >= 0, differential benefit
+    confidence: float               # continuous [0,1]: gap / (gap + combined_spread)
+
+    @property
+    def sample_weight(self) -> float:
+        """Training weight = continuous confidence (down-weights near-ties)."""
+        return self.confidence
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -86,6 +102,9 @@ class CandidateLabel:
             "allowed_actions": list(self.allowed_actions),
             "reference_action": self.reference_action,
             "confident": self.confident,
+            "confidence": self.confidence,
+            "benefit_delta": self.benefit_delta,
+            "sample_weight": self.sample_weight,
             "probabilities": self.probabilities,
             "outcomes": {a: o.as_dict() for a, o in self.outcomes.items()},
         }
@@ -296,6 +315,17 @@ def _decide(
     combined_spread = outcomes[best].score_spread + outcomes[second].score_spread
 
     confident = gap > combined_spread
+
+    # Differential benefit: how much the chosen action beats its nearest
+    # alternative, in cost-score units (always >= 0). This is the signal the
+    # literature recommends training on, rather than only the hard action.
+    benefit_delta = max(0.0, gap)
+    # Continuous confidence in [0, 1]: 0 == pure coin-flip (gap tiny vs noise),
+    # approaching 1 as the gap dwarfs the measurement spread. Used as a training
+    # sample weight so near-ties contribute less than decisive decisions.
+    denom = gap + combined_spread
+    confidence = (gap / denom) if denom > 1e-12 else 0.0
+
     if confident:
         probs = {a: (1.0 if a == best else 0.0) for a in allowed}
     else:
@@ -310,6 +340,8 @@ def _decide(
         confident=confident,
         probabilities=probs,
         outcomes=outcomes,
+        benefit_delta=round(benefit_delta, 6),
+        confidence=round(confidence, 6),
     )
 
 

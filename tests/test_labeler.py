@@ -64,6 +64,41 @@ def test_obviously_useless_index_is_confident_noop():
     assert label.probabilities[NO_OP] == 1.0
 
 
+def test_benefit_delta_and_confidence_decisive_vs_near_tie():
+    """A decisive decision gets high benefit_delta + confidence near 1; a
+    near-tie gets low benefit_delta + confidence near 0 (the training weight)."""
+    cand = Candidate("orders", "status")
+
+    decisive = _decide(cand, False, ABSENT_ACTIONS, {
+        CREATE: _outcome(CREATE, 0.10, spread=0.01, present=True),
+        NO_OP: _outcome(NO_OP, 0.90, spread=0.01),
+    })
+    # gap = 0.80, combined spread = 0.02 -> benefit high, confidence ~1.
+    assert decisive.benefit_delta > 0.7
+    assert decisive.confidence > 0.9
+    assert decisive.sample_weight == decisive.confidence
+
+    near_tie = _decide(cand, False, ABSENT_ACTIONS, {
+        CREATE: _outcome(CREATE, 0.50, spread=0.10, present=True),
+        NO_OP: _outcome(NO_OP, 0.52, spread=0.10),
+    })
+    # gap = 0.02, combined spread = 0.20 -> tiny benefit, confidence ~0.09.
+    assert near_tie.benefit_delta < 0.05
+    assert near_tie.confidence < 0.2
+    # Confidence must order decisive above near-tie (the whole point of the signal).
+    assert decisive.confidence > near_tie.confidence
+
+
+def test_confidence_bounded_and_benefit_nonnegative():
+    cand = Candidate("orders", "status")
+    label = _decide(cand, False, ABSENT_ACTIONS, {
+        CREATE: _outcome(CREATE, 0.30, spread=0.05, present=True),
+        NO_OP: _outcome(NO_OP, 0.40, spread=0.05),
+    })
+    assert 0.0 <= label.confidence <= 1.0
+    assert label.benefit_delta >= 0.0
+
+
 def test_near_tie_yields_distribution():
     cand = Candidate("orders", "status")
     # Gap (0.02) smaller than combined spread (0.2) => near-tie.
@@ -131,6 +166,7 @@ def test_sensitivity_rescoring_no_replay():
         allowed_actions=ABSENT_ACTIONS, reference_action=CREATE,
         confident=True, probabilities={CREATE: 1.0, NO_OP: 0.0},
         outcomes={CREATE: create, NO_OP: noop},
+        benefit_delta=0.0, confidence=1.0,
     )
 
     # Read-heavy weighting favors CREATE (low read); write-sensitive favors NO-OP.

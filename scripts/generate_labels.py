@@ -107,9 +107,14 @@ def label_scenario(
             seed=scenario.seed,
         )
         # Decision-state features captured with the index in its START state.
+        # warm_usage exercises a present index first so index_scans_observed
+        # reflects real usage instead of a cold zero.
         _set_start_state(cfg, candidate, start_present)
         with connect(cfg) as conn:
-            feats = extract(workload, scenario.mix, candidate, cfg, conn=conn)
+            feats = extract(
+                workload, scenario.mix, candidate, cfg, conn=conn,
+                warm_usage=True, seed=scenario.seed,
+            )
         state = build_state(scenario.scenario_id, feats)
         assert state.views_agree()
         out.append(
@@ -126,6 +131,14 @@ def _csv_row(scenario, state, label: CandidateLabel) -> dict:
     row["scale"] = scenario.scale
     row["reference_action"] = label.reference_action
     row["confident"] = label.confident
+    # Differential-benefit + confidence training signal (research/SYNTHESIS A):
+    #   benefit_delta  — cost-score gap of the chosen action over the next-best
+    #   confidence     — continuous [0,1]; near-ties -> ~0, decisive -> ~1
+    #   sample_weight  — training weight (== confidence) so noisy near-ties count
+    #                    less than decisive decisions
+    row["benefit_delta"] = label.benefit_delta
+    row["confidence"] = label.confidence
+    row["sample_weight"] = label.sample_weight
     # Probabilities over the allowed actions (so near-tie info is not lost).
     for action, p in label.probabilities.items():
         row[f"prob_{action}"] = p
@@ -237,6 +250,14 @@ def _report(all_labels, csv_rows, candidate_set, workload) -> None:
         print(f"  {action:<7} {dist.get(action, 0)}")
     print(f"Confident labels: {confident} / {len(all_labels)} "
           f"(near-tie: {len(all_labels) - confident})")
+    # Continuous-confidence summary (the training-weight signal).
+    if all_labels:
+        confs = sorted(lbl.confidence for lbl in all_labels)
+        mean_conf = sum(confs) / len(confs)
+        median_conf = confs[len(confs) // 2]
+        effective = sum(lbl.sample_weight for lbl in all_labels)
+        print(f"Confidence (sample weight): mean={mean_conf:.3f} median={median_conf:.3f}; "
+              f"effective weighted examples ~= {effective:.1f} / {len(all_labels)}")
 
     # Holdout split.
     train = sum(1 for r in csv_rows if r["split"] == "train")

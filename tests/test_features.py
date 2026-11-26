@@ -71,6 +71,27 @@ def test_creating_index_flips_exists_and_changes_size(workload, test_db):
 
 
 @pytest.mark.db
+def test_warm_usage_populates_index_scans(workload, test_db):
+    """With warm_usage, a present, usable index records real scan counts;
+    an absent index stays at 0."""
+    _seed(test_db)
+    cand = Candidate("order_items", "unit_price")
+
+    # Absent: warm_usage is a no-op, scans stay 0.
+    absent = extract(workload, "baseline", cand, test_db, warm_usage=True, seed=7)
+    assert absent.index_exists is False
+    assert absent.index_scans_observed == 0
+
+    # Present + warmed: the matching read template exercises the index, so the
+    # observed scan count must be > 0 (this guards the Week-3 fix that routes the
+    # warm-up and the stat read through separate connections).
+    _create_index(test_db, cand)
+    warm = extract(workload, "baseline", cand, test_db, warm_usage=True, seed=7)
+    assert warm.index_exists is True
+    assert warm.index_scans_observed > 0
+
+
+@pytest.mark.db
 def test_workload_write_rate_is_shared_across_candidates(workload, test_db):
     _seed(test_db)
     rows = features.extract_all(

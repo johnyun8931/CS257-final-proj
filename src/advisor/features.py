@@ -93,7 +93,15 @@ def index_exists(conn, candidate: Candidate) -> bool:
 
 
 def index_usage_and_size(conn, candidate: Candidate) -> tuple[int, int]:
-    """Return (index_scans_observed, index_size_bytes); (0, 0) if the index is absent."""
+    """Return (index_scans_observed, index_size_bytes); (0, 0) if the index is absent.
+
+    ``pg_stat_user_indexes`` is maintained by the asynchronous stats collector,
+    so a snapshot taken earlier in the session can be stale. We clear the
+    session's stats snapshot first so the read reflects the latest counts the
+    backend has reported (see :func:`warm_index_usage`, which drives real scans
+    before this is read).
+    """
+    conn.execute("SELECT pg_stat_clear_snapshot()")
     row = conn.execute(
         """
         SELECT COALESCE(s.idx_scan, 0) AS idx_scan,
@@ -107,6 +115,61 @@ def index_usage_and_size(conn, candidate: Candidate) -> tuple[int, int]:
     if row is None:
         return 0, 0
     return int(row[0]), int(row[1])
+
+
+def warm_index_usage(
+    conn,
+    workload: Workload,
+    mix: str,
+    candidate: Candidate,
+    *,
+    passes: int = 1,
+    queries_per_pass: int = 20,
+    seed: int = 257,
+) -> None:
+    """Run the read templates that reference ``candidate`` so the planner uses it.
+
+    ``index_scans_observed`` is only meaningful once queries have actually had a
+    chance to use the index. This issues a short burst of the workload's READ
+    templates whose ``indexable`` columns match the candidate, forcing the
+    planner to (potentially) choose the index and incrementing ``idx_scan`` in
+    ``pg_stat_user_indexes``. No-op if the index is absent (nothing to warm).
+
+    It encourages index use for the measured window by disabling sequential
+    scans for the session, so a usable index is actually exercised rather than
+    the planner defaulting to a seq scan on the small table.
+    """
+    import random as _random  # local import; keeps module import-light
+
+    if not index_exists(conn, candidate):
+        return
+
+    # Templates whose indexable refs touch this candidate's table.column.
+    matching = [
+        wt.template.name
+        for wt in workload.mix(mix)
+        if wt.template.kind != WRITE
+        and any(
+            ref["table"] == candidate.table and ref["column"] == candidate.column
+            for ref in wt.template.indexable
+        )
+    ]
+    if not matching:
+        return
+
+    rng = _random.Random(seed)
+    conn.execute("SET enable_seqscan = off")
+    try:
+        for _ in range(passes):
+            for name in matching:
+                tmpl = workload.templates[name]
+                for _ in range(max(1, queries_per_pass // len(matching))):
+                    params = workload.generate_instance(name, rng)
+                    conn.execute(tmpl.sql, params)
+        conn.commit()
+    finally:
+        conn.execute("RESET enable_seqscan")
+        conn.commit()
 
 
 def table_cardinality(conn, table: str) -> float:
@@ -176,24 +239,65 @@ def extract(
     cfg: DBConfig | None = None,
     *,
     conn=None,
+    warm_usage: bool = False,
+    warm_passes: int = 1,
+    warm_queries_per_pass: int = 20,
+    seed: int = 257,
 ) -> CandidateFeatures:
     """Collect the full feature row for one candidate under ``mix``.
 
     Pass an open ``conn`` to reuse a connection (e.g. the scenario dump loops
     over all candidates); otherwise a short-lived connection is opened.
+
+    When ``warm_usage`` is True and the candidate index exists, a short burst of
+    the matching READ templates is run first so ``index_scans_observed`` reflects
+    real index usage instead of a cold zero. Absent indexes are left at 0.
     """
     cfg = cfg or DBConfig.from_env()
     if conn is not None:
-        return _extract_with_conn(workload, mix, candidate, conn)
+        return _extract_with_conn(
+            workload, mix, candidate, conn, cfg,
+            warm_usage=warm_usage, warm_passes=warm_passes,
+            warm_queries_per_pass=warm_queries_per_pass, seed=seed,
+        )
     with connect(cfg) as own_conn:
-        return _extract_with_conn(workload, mix, candidate, own_conn)
+        return _extract_with_conn(
+            workload, mix, candidate, own_conn, cfg,
+            warm_usage=warm_usage, warm_passes=warm_passes,
+            warm_queries_per_pass=warm_queries_per_pass, seed=seed,
+        )
 
 
 def _extract_with_conn(
-    workload: Workload, mix: str, candidate: Candidate, conn
+    workload: Workload,
+    mix: str,
+    candidate: Candidate,
+    conn,
+    cfg: DBConfig | None = None,
+    *,
+    warm_usage: bool = False,
+    warm_passes: int = 1,
+    warm_queries_per_pass: int = 20,
+    seed: int = 257,
 ) -> CandidateFeatures:
     exists = index_exists(conn, candidate)
-    scans, size_bytes = index_usage_and_size(conn, candidate)
+    if warm_usage and exists:
+        # Warm on a DEDICATED connection that is fully CLOSED before we read the
+        # scan count: PostgreSQL only makes a backend's index-scan counts visible
+        # to other sessions once that backend's transaction ends and it flushes
+        # its cumulative stats (observed: counts appear only after the warming
+        # connection closes, not merely after commit).
+        read_cfg = cfg or DBConfig.from_env()
+        with connect(read_cfg) as warm_conn:
+            warm_index_usage(
+                warm_conn, workload, mix, candidate,
+                passes=warm_passes, queries_per_pass=warm_queries_per_pass, seed=seed,
+            )
+        with connect(read_cfg) as read_conn:
+            scans, size_bytes = index_usage_and_size(read_conn, candidate)
+    else:
+        scans, size_bytes = index_usage_and_size(conn, candidate)
+
     startup, total, plan_rows = explain_estimates(conn, candidate)
     card = table_cardinality(conn, candidate.table)
     selectivity = min(1.0, plan_rows / card) if card > 0 else 0.0
@@ -223,4 +327,4 @@ def extract_all(
     """Feature rows for every candidate under ``mix`` using one connection."""
     cfg = cfg or DBConfig.from_env()
     with connect(cfg) as conn:
-        return [_extract_with_conn(workload, mix, c, conn) for c in candidates]
+        return [_extract_with_conn(workload, mix, c, conn, cfg) for c in candidates]
