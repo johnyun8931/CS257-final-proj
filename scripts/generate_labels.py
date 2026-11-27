@@ -85,22 +85,49 @@ def _reads_using_column(workload: Workload, table: str, column: str) -> list[str
     return out
 
 
+def _column_value_generator(table: str, column: str) -> dict:
+    """A parameter generator that produces a TYPE-VALID value for ``table.column``.
+
+    The synthesized UPDATE writes this column, so the value must match its SQL
+    type (an int for an id column, a timestamp for created_at, a label for a
+    text column, etc.). Generators mirror the ones in config/workload.yaml and
+    the schema in config/schema.sql. FK columns use int generators that replay's
+    referential int_bounds caps to existing rows.
+    """
+    gens = {
+        ("orders", "status"):
+            {"generator": "choice", "values": ["NEW", "PAID", "SHIPPED", "CANCELLED", "REFUNDED"]},
+        ("orders", "created_at"):
+            {"generator": "timestamp", "low": "2024-01-01", "high": "2025-01-01"},
+        ("orders", "customer_id"):
+            {"generator": "int", "low": 1, "high": 50000},
+        ("customers", "country"):
+            {"generator": "choice",
+             "values": ["US", "CA", "GB", "DE", "FR", "IN", "BR", "JP", "AU", "MX"]},
+        ("order_items", "order_id"):
+            {"generator": "int", "low": 1, "high": 500000},
+        ("order_items", "unit_price"):
+            {"generator": "numeric", "low": 1, "high": 500},
+    }
+    # Fallback: a broad int (only used for columns not in the candidate set).
+    return gens.get((table, column), {"generator": "int", "low": 1, "high": 1_000_000})
+
+
 def _update_column_template(table: str, column: str) -> Template:
     """Synthesize an UPDATE that writes ``table.column`` (FK-safe via int_bounds).
 
     Updating the indexed column makes every such write pay index maintenance,
     which is what produces a decisive NO-OP/DROP label (the index is costly).
-    The WHERE key and the SET value both use existing-id generators so replay's
-    referential int_bounds keep the statement valid on a miniaturized DB.
+    The WHERE key and the SET value use type-correct generators so the statement
+    is valid for the column's SQL type and replay's int_bounds keep FK columns
+    referentially valid on a miniaturized DB.
     """
-    # Pick a plausible WHERE primary key per table.
     pk = {"orders": "order_id", "customers": "customer_id",
           "order_items": "order_item_id"}.get(table, f"{table}_id")
-    # Generators: write a valid value into the column; filter by the table PK.
-    # For id-like columns use int generators (bounded at replay time); for other
-    # columns reuse a broad range (selectivity is irrelevant for a write).
-    val_gen = {"generator": "int", "low": 1, "high": 1_000_000}
-    key_gen = {"generator": "int", "low": 1, "high": 1_000_000}
+    val_gen = _column_value_generator(table, column)
+    # The WHERE-key generator must match the PK's type (all PKs here are bigint).
+    key_high = {"orders": 500000, "customers": 50000, "order_items": 2000000}.get(table, 1_000_000)
+    key_gen = {"generator": "int", "low": 1, "high": key_high}
     return Template(
         name=f"write_update_{table}_{column}",
         kind=WRITE,
