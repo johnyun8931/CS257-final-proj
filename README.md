@@ -21,12 +21,16 @@ authoritative contract for Weeks 2–3.
 |------|--------------------------------------------------------|-------|
 | 1    | Experiment spec + project skeleton                     | done |
 | 2    | Workload replay + feature extraction + decision-state  | done |
-| 3    | Controlled labeling + baseline advisors                | this milestone |
-| 4    | Train Random Forest + boosted trees + holdouts         | planned |
+| 3    | Controlled labeling + baseline advisors                | done |
+| 4    | Train Random Forest + boosted trees + holdouts         | next |
 | 5    | Evaluate / fine-tune Laya (LoRA optional)              | planned |
 | 6    | End-to-end tests + report/demo                         | planned |
 
 Milestone-1 (~60% complete) is due 11/3/2026; code 12/3/2026; report 12/4/2026.
+
+**Continuing the project?** Start with **[docs/HANDOFF.md](docs/HANDOFF.md)** —
+current state, the trainable dataset (`data/decisions_v2.csv`), and the exact
+next task (Week 4: train RF + XGBoost on the mix holdout).
 
 ## Layout
 
