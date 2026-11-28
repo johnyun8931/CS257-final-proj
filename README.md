@@ -22,15 +22,16 @@ authoritative contract for Weeks 2–3.
 | 1    | Experiment spec + project skeleton                     | done |
 | 2    | Workload replay + feature extraction + decision-state  | done |
 | 3    | Controlled labeling + baseline advisors                | done |
-| 4    | Train Random Forest + boosted trees + holdouts         | next |
-| 5    | Evaluate / fine-tune Laya (LoRA optional)              | planned |
+| 4    | Train Random Forest + boosted trees + holdouts         | done |
+| 5    | Evaluate / fine-tune Laya (LoRA optional)              | next |
 | 6    | End-to-end tests + report/demo                         | planned |
 
 Milestone-1 (~60% complete) is due 11/3/2026; code 12/3/2026; report 12/4/2026.
 
 **Continuing the project?** Start with **[docs/HANDOFF.md](docs/HANDOFF.md)** —
-current state, the trainable dataset (`data/decisions_v2.csv`), and the exact
-next task (Week 4: train RF + XGBoost on the mix holdout).
+current state, the trainable dataset (`data/decisions_v2.csv`), the Week-4
+results, and the exact next task (Week 5: evaluate / fine-tune Laya against the
+classical models).
 
 ## Layout
 
@@ -40,9 +41,10 @@ config/    schema.sql, workload.yaml, candidates.yaml, cost_score.yaml
 src/advisor/  db, schema_loader, workload, candidates, cost (Week 1)
               replay, features, state (Week 2)
               scenarios, labeler, baselines, sensitivity (Week 3)
+              models, metrics (Week 4)
 scripts/   init_db.py (Week 1), run_replay.py (Week 2),
-           generate_labels.py (Week 3)
-docs/      experiment-spec.md
+           generate_labels.py (Week 3), train_classical.py (Week 4)
+docs/      experiment-spec.md, week4-findings.md
 tests/     pytest suite (DB tests skip when no server is reachable)
 ```
 
@@ -185,6 +187,26 @@ A healthy run shows **all four actions** represented (CREATE / KEEP / DROP /
 NO-OP) in the printed distribution. If you see only NO-OP / DROP and zero
 CREATE / KEEP, the bounds are stale — re-run Step 1 (calibration) before
 regenerating.
+
+## Train the classical models (Week 4)
+
+Turn the labeled dataset into the first accuracy results. This step is
+**CPU-only and needs no database** — it reads the committed
+`data/decisions_v2.csv`:
+
+```bash
+python scripts/train_classical.py                       # prints the comparison
+python scripts/train_classical.py --json docs/week4-results.json
+```
+
+It benchmarks the non-learned baselines (the bar to beat), trains Random Forest
+and XGBoost on the 11 decision-state features, and reports macro-F1, per-action
+precision/recall, and probability calibration (Brier + ECE) on the held-out
+`shifted` mix — with variance from stratified CV on train and multiple seeds on
+the holdout. Training respects the by-mix `split`, passes the per-row confidence
+as `sample_weight`, and masks predictions to the legal action set for each row's
+index state. Full write-up and the modeling decisions are in
+**[docs/week4-findings.md](docs/week4-findings.md)**.
 
 ## Tests & linting
 

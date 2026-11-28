@@ -12,21 +12,36 @@ Management* (Jeff Huang, John Yun). Repo: `index-advisor` on GitHub
 
 ## Where we are
 
-Weeks 1–3 are complete (~60%, Milestone 1 substrate). We have a running
-measurement pipeline and a **trainable labeled dataset**. The next work is
-Week 4: train the classical models.
+Weeks 1–4 are complete. We have a running measurement pipeline, a **trainable
+labeled dataset**, and the **first real results**: Random Forest and XGBoost
+both beat the rule-based baseline decisively on the held-out mix. The next work
+is Week 5: evaluate / fine-tune Laya against those classical models.
 
 | Week | Deliverable | State |
 |------|-------------|-------|
 | 1 | Experiment spec + skeleton | done |
 | 2 | Replay + feature extraction + decision-state | done |
 | 3 | Controlled labeling + baselines | done |
-| 4 | Train Random Forest + XGBoost + holdouts | **NEXT** |
-| 5 | Evaluate / fine-tune Laya (LoRA optional) | planned |
+| 4 | Train Random Forest + XGBoost + holdouts | done |
+| 5 | Evaluate / fine-tune Laya (LoRA optional) | **NEXT** |
 | 6 | End-to-end comparison + report/demo | planned |
 
-Tests: **92 total** (76 run without a DB; 16 are DB-backed, marked `@pytest.mark.db`,
-skip when no Postgres). `ruff` clean. `main` is in sync with `origin/main`.
+Tests: **111 total** (95 run without a DB; 16 are DB-backed, marked
+`@pytest.mark.db`, skip when no Postgres). `ruff` clean. `main` is in sync with
+`origin/main`.
+
+### Week 4 results (held-out shifted mix, macro-F1)
+
+| Method | macro-F1 | |
+|--------|---------:|--|
+| no-index baseline | 0.384 | |
+| rule-based baseline | 0.493 | the bar |
+| Random Forest | **0.861 ± 0.002** | CV 0.864 ± 0.023 |
+| XGBoost | **0.851 ± 0.002** | CV 0.837 ± 0.033 |
+
+Both learned models are well-calibrated (ECE ≤ 0.05) and no action collapses.
+Full write-up: **`docs/week4-findings.md`**; machine-readable numbers:
+`docs/week4-results.json`. Reproduce: `python scripts/train_classical.py`.
 
 ---
 
@@ -73,30 +88,39 @@ Full rationale and old-vs-v2 numbers: **`docs/dataset-v2-findings.md`**.
 
 ---
 
-## NEXT TASK — Week 4: train the classical baselines + models
+## NEXT TASK — Week 5: evaluate / fine-tune Laya vs. the classical models
 
-Goal: turn the dataset into the first real *results* — the accuracy comparison.
+Goal: find out whether the Jev-like typed decision model (Laya) is competitive
+with the classical bar set in Week 4 (RF 0.861, XGBoost 0.851 macro-F1 on the
+held-out `shifted` mix).
 
-1. **Benchmark the non-learned baselines on v2 first** (the bar to beat). The
-   advisors exist in `src/advisor/baselines.py` (`NoIndexAdvisor`,
-   `RuleBasedAdvisor`). Run them over the v2 rows and report their macro-F1 /
-   per-action agreement with `reference_action`. No training needed — quick.
-2. **Train Random Forest and XGBoost** (both deps already pinned in
-   `pyproject.toml`) on the v2 tabular features to predict `reference_action`.
-   - Respect the `split` column (train on `split==train`, test on `split==test`).
-   - Pass `sample_weight` into `.fit(...)`.
-   - Encode `index_exists` (bool) and, if used, `start_state`/`archetype`
-     (categorical). Drop pure identifiers (`scenario_id`, `table`, `column`)
-     from the feature matrix or one-hot them deliberately — decide and document.
-3. **Report** macro-F1, per-action precision/recall, and probability
-   calibration (success criteria in `docs/experiment-spec.md`). Report variance
-   (cross-validation / multiple seeds), not just a point estimate — the dataset
-   is modest.
-4. Suggested location: `scripts/train_classical.py` + `src/advisor/models.py`,
-   with `tests/test_models.py`. Follow existing module/testing conventions.
+1. **Install the Laya dep**: `pip install -e .[laya]` (optional extra, already
+   declared in `pyproject.toml`). Week 4 did not need it; Week 5 does.
+2. **Feed Laya the committed Laya view** in `data/decisions_v2.jsonl` — each line
+   is already a `{state, questions}` payload whose `questions[0].criteria` are
+   exactly the legal actions for that row's index state (built in
+   `src/advisor/state.py`, no drift from the tabular view the trees used).
+3. **Evaluate on the SAME held-out mix.** The `split` column is in the CSV; the
+   JSONL lines are in the same row order, so filter to `split==test` the same
+   way. Reuse `advisor.metrics.evaluate(...)` so Laya gets an apples-to-apples
+   macro-F1 / per-action / calibration (Brier + ECE) comparison against the
+   Week-4 table. Laya's typed `choice` already restricts to legal actions, so no
+   extra masking is needed on its side — but score it with the same
+   `ACTIONS`-ordered probability layout.
+4. **Optionally fine-tune (LoRA).** The dataset is borderline for fine-tuning
+   (~351 effective samples); if few-shot / zero-shot Laya is already close,
+   report that. If fine-tuning, use the `expected` (confident) lines as hard
+   labels and the `gold` soft-label probabilities for near-ties, exactly as the
+   JSONL emits them. The 304 confident rows make a clean few-shot demo pool.
+5. **Report** into `docs/week5-findings.md` + a results JSON, matching the Week-4
+   format, and update this HANDOFF. Suggested code location:
+   `scripts/evaluate_laya.py` + `src/advisor/laya_model.py`,
+   `tests/test_laya_model.py` (guard Laya-dependent tests so the suite stays
+   green without the optional dep, the way DB tests skip without Postgres).
 
-Deliverable for Week 4: trained RF + boosted-tree models with a reported
-accuracy comparison against the baselines, on the mix holdout.
+Deliverable for Week 5: Laya's macro-F1 / per-action / calibration on the held-
+out mix, placed next to RF and XGBoost, with a stated verdict on whether Laya is
+competitive with the classical tabular models.
 
 ---
 
@@ -148,6 +172,13 @@ Windows / PowerShell gotchas learned this project:
   in `research/` with `research/SYNTHESIS.md` as the actionable summary.
   Not-yet-applied synthesis ideas: adaptive measurement budget by uncertainty,
   HypoPG what-if triage, drift-based scenario generation.
+- **Week 4 modeling decisions (locked in, see `docs/week4-findings.md`):**
+  features = the 11 `state.FEATURE_FIELDS` only; identifiers and `archetype` /
+  `start_state` excluded (`archetype` would leak the label-generation regime);
+  predictions **masked to the legal action set** per `index_exists`, mirroring
+  the Laya `choice` criteria; trained with `sample_weight` = confidence; holdout
+  by mix (train=baseline, test=shifted). Macro-F1 averages over all four actions
+  (spec wording), so a 2-of-4-action slice tops out at 0.5 by construction.
 
 ## Key files map
 
@@ -157,13 +188,16 @@ config/        schema.sql, workload.yaml, candidates.yaml, cost_score.yaml,
 src/advisor/   db, schema_loader, workload, candidates, cost (W1)
                replay, features, state (W2)
                scenarios, labeler, baselines, sensitivity (W3)
+               models, metrics (W4)
 scripts/       init_db, run_replay (W2), calibrate_bounds, generate_labels (W3)
+               train_classical (W4)
 data/          decisions_v2.csv / .jsonl  <- TRAIN ON THESE
-docs/          experiment-spec.md, dataset-v2-findings.md, HANDOFF.md (this),
+docs/          experiment-spec.md, dataset-v2-findings.md, week4-findings.md,
+               week4-results.json, HANDOFF.md (this),
                milestone1-report.html/.pdf (uncommitted, local only)
 research/      01..10 paper logs + SYNTHESIS.md
 plans/         General + Week 1–3 plans
-tests/         pytest suite (92 tests; DB tests skip without a server)
+tests/         pytest suite (111 tests; DB tests skip without a server)
 ```
 
 ## Open / deferred items

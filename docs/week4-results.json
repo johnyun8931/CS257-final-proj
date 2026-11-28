@@ -1,0 +1,369 @@
+{
+  "dataset": "decisions_v2.csv",
+  "n_rows": 864,
+  "n_train": 432,
+  "n_test": 432,
+  "features": [
+    "query_frequency",
+    "est_selectivity",
+    "est_cardinality",
+    "explain_startup_cost",
+    "explain_total_cost",
+    "explain_plan_rows",
+    "index_exists",
+    "index_scans_observed",
+    "index_size_bytes",
+    "workload_write_rate",
+    "column_write_rate"
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "cv_folds": 5,
+  "baselines": {
+    "no_index": {
+      "method": "no_index",
+      "macro_f1": 0.3842955407391767,
+      "accuracy": 0.625,
+      "brier": NaN,
+      "ece": NaN,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 0.6620370370370371,
+          "recall": 1.0,
+          "f1": 0.7966573816155988,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.5879629629629629,
+          "recall": 1.0,
+          "f1": 0.7405247813411079,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            0,
+            73,
+            0,
+            0
+          ],
+          [
+            0,
+            143,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            89
+          ],
+          [
+            0,
+            0,
+            0,
+            127
+          ]
+        ]
+      }
+    },
+    "rule_based": {
+      "method": "rule_based",
+      "macro_f1": 0.4932744091148196,
+      "accuracy": 0.5462962962962963,
+      "brier": NaN,
+      "ece": NaN,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.5069444444444444,
+          "recall": 1.0,
+          "f1": 0.6728110599078341,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 1.0,
+          "recall": 0.5034965034965035,
+          "f1": 0.6697674418604651,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.41509433962264153,
+          "recall": 0.9887640449438202,
+          "f1": 0.584717607973422,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.75,
+          "recall": 0.023622047244094488,
+          "f1": 0.04580152671755725,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            73,
+            0,
+            0,
+            0
+          ],
+          [
+            71,
+            72,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            88,
+            1
+          ],
+          [
+            0,
+            0,
+            124,
+            3
+          ]
+        ]
+      }
+    }
+  },
+  "models": {
+    "random_forest": {
+      "method": "random_forest",
+      "macro_f1": 0.8604183181252465,
+      "accuracy": 0.8680555555555556,
+      "brier": 0.17600420581390197,
+      "ece": 0.024298479150090837,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.782051282051282,
+          "recall": 0.8356164383561644,
+          "f1": 0.8079470198675497,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 0.9130434782608695,
+          "recall": 0.8811188811188811,
+          "f1": 0.896797153024911,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.801980198019802,
+          "recall": 0.9101123595505618,
+          "f1": 0.8526315789473684,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.9304347826086956,
+          "recall": 0.84251968503937,
+          "f1": 0.8842975206611571,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            61,
+            12,
+            0,
+            0
+          ],
+          [
+            17,
+            126,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            81,
+            8
+          ],
+          [
+            0,
+            0,
+            20,
+            107
+          ]
+        ]
+      },
+      "cv_macro_f1_mean": 0.864096897467974,
+      "cv_macro_f1_std": 0.022540578587885433,
+      "cv_macro_f1_per_fold": [
+        0.9067470627011516,
+        0.864453906649914,
+        0.8559758016919142,
+        0.8514887794198138,
+        0.8418189368770765
+      ],
+      "holdout_variance": {
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "macro_f1_mean": 0.8612980629874638,
+        "macro_f1_std": 0.0017594897244346262,
+        "macro_f1_per_seed": [
+          0.8604183181252465,
+          0.8648170424363331,
+          0.8604183181252465,
+          0.8604183181252465,
+          0.8604183181252465
+        ]
+      }
+    },
+    "xgboost": {
+      "method": "xgboost",
+      "macro_f1": 0.8541488057581195,
+      "accuracy": 0.8703703703703703,
+      "brier": 0.19297309852597422,
+      "ece": 0.04830224179964247,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.9791666666666666,
+          "recall": 0.6438356164383562,
+          "f1": 0.7768595041322314,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 0.8452380952380952,
+          "recall": 0.993006993006993,
+          "f1": 0.9131832797427653,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.8061224489795918,
+          "recall": 0.8876404494382022,
+          "f1": 0.8449197860962567,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.9152542372881356,
+          "recall": 0.8503937007874016,
+          "f1": 0.8816326530612245,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            47,
+            26,
+            0,
+            0
+          ],
+          [
+            1,
+            142,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            79,
+            10
+          ],
+          [
+            0,
+            0,
+            19,
+            108
+          ]
+        ]
+      },
+      "cv_macro_f1_mean": 0.8367574580820211,
+      "cv_macro_f1_std": 0.032574186968142876,
+      "cv_macro_f1_per_fold": [
+        0.8676388991412612,
+        0.8203833938294011,
+        0.8786080917874396,
+        0.7892908054169636,
+        0.8278661002350399
+      ],
+      "holdout_variance": {
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "macro_f1_mean": 0.8513590800269848,
+        "macro_f1_std": 0.0019249742393651667,
+        "macro_f1_per_seed": [
+          0.8541488057581195,
+          0.8518793740294397,
+          0.8488165223868337,
+          0.8523382971122994,
+          0.8496124008482318
+        ]
+      }
+    }
+  }
+}
