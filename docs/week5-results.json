@@ -1,0 +1,170 @@
+{
+  "dataset": "decisions_v2.jsonl",
+  "split": "test",
+  "week4_macro_f1": {
+    "no_index": 0.3842955407391767,
+    "rule_based": 0.4932744091148196,
+    "random_forest": 0.8612980629874638,
+    "xgboost": 0.8513590800269848
+  },
+  "methods": {
+    "laya_zeroshot": {
+      "method": "laya_zeroshot",
+      "macro_f1": 0.34506598474816197,
+      "accuracy": 0.5370370370370371,
+      "brier": 0.5453605987962964,
+      "ece": 0.14083842592592594,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 0.6620370370370371,
+          "recall": 1.0,
+          "f1": 0.7966573816155988,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.41203703703703703,
+          "recall": 1.0,
+          "f1": 0.5836065573770491,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            0,
+            73,
+            0,
+            0
+          ],
+          [
+            0,
+            143,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            89,
+            0
+          ],
+          [
+            0,
+            0,
+            127,
+            0
+          ]
+        ]
+      },
+      "meta": {
+        "laya_version": "0.5.7",
+        "model_id": "convaiinnovations/laya",
+        "revision": "55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851",
+        "device": "cuda",
+        "n_rows": 432,
+        "point_estimate": true
+      }
+    },
+    "laya_finetuned": {
+      "method": "laya_finetuned",
+      "macro_f1": 0.4663747893060656,
+      "accuracy": 0.5532407407407407,
+      "brier": 0.49774764374999997,
+      "ece": 0.06346736111111115,
+      "per_action": [
+        {
+          "action": "CREATE",
+          "precision": 0.6111111111111112,
+          "recall": 0.1506849315068493,
+          "f1": 0.24175824175824176,
+          "support": 73
+        },
+        {
+          "action": "NO-OP",
+          "precision": 0.6868686868686869,
+          "recall": 0.951048951048951,
+          "f1": 0.7976539589442815,
+          "support": 143
+        },
+        {
+          "action": "KEEP",
+          "precision": 0.3157894736842105,
+          "recall": 0.33707865168539325,
+          "f1": 0.32608695652173914,
+          "support": 89
+        },
+        {
+          "action": "DROP",
+          "precision": 0.512396694214876,
+          "recall": 0.4881889763779528,
+          "f1": 0.5,
+          "support": 127
+        }
+      ],
+      "confusion": {
+        "labels": [
+          "CREATE",
+          "NO-OP",
+          "KEEP",
+          "DROP"
+        ],
+        "matrix": [
+          [
+            11,
+            62,
+            0,
+            0
+          ],
+          [
+            7,
+            136,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            30,
+            59
+          ],
+          [
+            0,
+            0,
+            65,
+            62
+          ]
+        ]
+      },
+      "meta": {
+        "laya_version": "0.5.7",
+        "model_id": "models\\laya-indexadvisor",
+        "revision": null,
+        "device": "cuda",
+        "n_rows": 432,
+        "point_estimate": true
+      }
+    }
+  }
+}

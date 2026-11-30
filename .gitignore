@@ -17,3 +17,7 @@ venv/
 data/*
 !data/.gitkeep
 !data/samples/
+
+# Fine-tuned model checkpoints (weights don't belong in git; regenerate with
+# scripts/finetune_laya.py). Week 5.
+models/

@@ -23,7 +23,15 @@ dependencies = [
 [project.optional-dependencies]
 # Laya is only needed from Week 5 (evaluate / fine-tune). Kept optional so the
 # Week 1-3 pipeline installs and runs without the model dependency.
-laya = ["laya==0.1.0"]
+#
+# Pin bumped from the originally-guessed 0.1.0 to 0.5.7: the real PyPI package's
+# typed-decision API (``laya.load(...).predict(state, questions)`` with
+# questions as a dict) only exists on current releases; 0.1.0 predates it.
+# NOTE: this pulls a CPU-only ``torch`` by default. For GPU (needed for the
+# fine-tune in Task 3) install a CUDA build to match your card, e.g. a Blackwell
+# RTX 50-series (sm_120) needs cu128:
+#   pip install --index-url https://download.pytorch.org/whl/cu128 torch
+laya = ["laya==0.5.7"]
 dev = [
     "pytest==8.3.3",
     "ruff==0.6.9",
