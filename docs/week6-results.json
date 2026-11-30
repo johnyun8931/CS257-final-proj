@@ -1,0 +1,92 @@
+{
+  "meta": {
+    "dataset": "decisions_v2.csv",
+    "cache": "C:\\Users\\johny\\Desktop\\School Office\\CS257\\Final Project\\index-advisor\\data\\week6_state_costs.csv",
+    "repeats": 4,
+    "queries_per_pass": 25,
+    "seed": 0,
+    "n_candidates_scored": 432,
+    "laya_included": false
+  },
+  "bar": 0.12167196088775836,
+  "methods": {
+    "no_index": {
+      "net_cost": 0.15399875241825495,
+      "total_cost": 66.52746104468613,
+      "n": 432,
+      "raw_components_total": {
+        "read_runtime": 271.159677194,
+        "write_overhead": 0.5358803954999996,
+        "index_storage_bytes": 0.0,
+        "index_build_time": 0.0
+      },
+      "action_counts": {
+        "NO-OP": 216,
+        "DROP": 216
+      },
+      "delta_vs_no_index": 0.0,
+      "delta_vs_rule_based": 0.032326791530496585,
+      "meets_spec_criterion": false
+    },
+    "rule_based": {
+      "net_cost": 0.12167196088775836,
+      "total_cost": 52.562287103511615,
+      "n": 432,
+      "raw_components_total": {
+        "read_runtime": 139.95738240999998,
+        "write_overhead": 0.5972506819999995,
+        "index_storage_bytes": 1082908672.0,
+        "index_build_time": 17.95281760000944
+      },
+      "action_counts": {
+        "CREATE": 144,
+        "KEEP": 212,
+        "NO-OP": 72,
+        "DROP": 4
+      },
+      "delta_vs_no_index": -0.032326791530496585,
+      "delta_vs_rule_based": 0.0,
+      "meets_spec_criterion": true
+    },
+    "random_forest": {
+      "net_cost": 0.11261562486919538,
+      "total_cost": 48.6499499434924,
+      "n": 432,
+      "raw_components_total": {
+        "read_runtime": 153.8754642590001,
+        "write_overhead": 0.5435020594999995,
+        "index_storage_bytes": 597655552.0,
+        "index_build_time": 10.472042999987025
+      },
+      "action_counts": {
+        "NO-OP": 138,
+        "CREATE": 78,
+        "KEEP": 101,
+        "DROP": 115
+      },
+      "delta_vs_no_index": -0.04138312754905957,
+      "delta_vs_rule_based": -0.009056336018562983,
+      "meets_spec_criterion": true
+    },
+    "xgboost": {
+      "net_cost": 0.11227574060752334,
+      "total_cost": 48.503119942450084,
+      "n": 432,
+      "raw_components_total": {
+        "read_runtime": 152.73111469200006,
+        "write_overhead": 0.5403569969999995,
+        "index_storage_bytes": 567582720.0,
+        "index_build_time": 8.387546400001156
+      },
+      "action_counts": {
+        "NO-OP": 168,
+        "KEEP": 98,
+        "DROP": 118,
+        "CREATE": 48
+      },
+      "delta_vs_no_index": -0.04172301181073161,
+      "delta_vs_rule_based": -0.009396220280235026,
+      "meets_spec_criterion": true
+    }
+  }
+}

@@ -12,10 +12,12 @@ Management* (Jeff Huang, John Yun). Repo: `index-advisor` on GitHub
 
 ## Where we are
 
-Weeks 1–5 are complete. We have a running measurement pipeline, a **trainable
-labeled dataset**, the Week-4 classical results, and now **Laya evaluated**
-(zero-shot + fine-tuned) on the same held-out mix. The next work is Week 6: the
-end-to-end real-database-outcome comparison + report/demo.
+Weeks 1–6 are complete. We have a running measurement pipeline, a **trainable
+labeled dataset**, the Week-4 classical results, the Week-5 Laya evaluation, and
+now the **Week-6 real-database-outcome comparison**: RF and XGBoost beat both
+baselines on measured net cost, satisfying the spec's second success criterion.
+Both dimensions are settled. The only remaining deliverable is the **report/demo
+(deferred, out of scope for the runs so far)**.
 
 | Week | Deliverable | State |
 |------|-------------|-------|
@@ -24,9 +26,11 @@ end-to-end real-database-outcome comparison + report/demo.
 | 3 | Controlled labeling + baselines | done |
 | 4 | Train Random Forest + XGBoost + holdouts | done |
 | 5 | Evaluate / fine-tune Laya (LoRA optional) | done |
-| 6 | End-to-end comparison + report/demo | **NEXT** |
+| 6 | End-to-end real-database-outcome comparison | done |
+| — | Final report / demo | **deferred** |
+| 6.1 | Adaptive closed-loop controller (Tier 1) | planned (`plans/Week 6.1 Plan.md`) |
 
-Tests: **131 total** (115 run without a DB; 16 are DB-backed, marked
+Tests: **146 total** (129 run without a DB; 17 are DB-backed, marked
 `@pytest.mark.db`, skip when no Postgres). The Laya-dependent tests also skip
 when `laya` is not installed (same pattern). `ruff` clean.
 
@@ -58,6 +62,26 @@ structure — it just doesn't reach tree accuracy from this modest dataset with 
 head-only fine-tune. Full write-up + honest limitations: **`docs/week5-findings.md`**;
 numbers: `docs/week5-results.json`. Reproduce: `scripts/evaluate_laya.py` and
 `scripts/finetune_laya.py` (see that doc for the exact commands + environment).
+
+### Week 6 results (real DB outcomes, held-out shifted mix, net cost — lower is better)
+
+| Method | net cost | Δ vs no-index | Δ vs rule-based | meets spec? |
+|--------|---------:|--------------:|----------------:|:-----------:|
+| no-index baseline | 0.1540 | — | +0.0323 | reference |
+| rule-based baseline | 0.1217 | −0.0323 | — | reference |
+| Random Forest | **0.1126** | −0.0414 | −0.0091 | **yes** |
+| XGBoost | **0.1123** | −0.0417 | −0.0094 | **yes** |
+
+**Both learned models beat the better baseline (rule-based) on measured net
+cost**, so they satisfy the spec's second "good result" criterion — and they win
+*both* dimensions (accuracy in Week 4, cost here). Mechanism (from the raw
+components): rule-based cuts reads hardest but overspends on storage (1.08 GB)
+and build (18s) by over-indexing; RF/XGBoost get ~the same read gain at ~half
+the storage/build by indexing more selectively. Measured on live Postgres 16
+(432 held-out candidates, repeats=4, qpp=25). Full write-up + honest limits
+(thin scalar margin, near-tie noise): **`docs/week6-findings.md`**; numbers:
+`docs/week6-results.json`. Reproduce: `python scripts/compare_outcomes.py`
+(needs a live DB — see that doc).
 
 ---
 
@@ -104,39 +128,36 @@ Full rationale and old-vs-v2 numbers: **`docs/dataset-v2-findings.md`**.
 
 ---
 
-## NEXT TASK — Week 6: end-to-end real-database-outcome comparison + report
+## NEXT TASK — the final report/demo (deferred), or the Week-6.1 adaptive extension
 
-Goal: the second success dimension. Weeks 4–5 settled **action accuracy** (RF /
-XGBoost win, Laya is not competitive even fine-tuned). Week 6 is the **real
-database outcome** comparison the spec requires: follow each method's
-recommendations on a live DB and measure net cost (read runtime, write overhead,
-storage/build) vs. the no-index and rule-based baselines on the held-out
-`shifted` mix — plus the report/demo.
+Both success dimensions are now settled: RF/XGBoost win action accuracy (Week 4)
+**and** measured net cost (Week 6); Laya is not competitive (Week 5). The core
+study is complete. Two things remain, both optional / previously deferred:
 
-1. **Apply recommendations, don't just score labels.** For each method
-   (rule-based, RF, XGBoost, and Laya fine-tuned), take its per-candidate action
-   on the held-out scenarios, realize it on the disposable DB, replay the
-   workload under the Week-2 measurement protocol, and score with the Week-1
-   cost objective (`src/advisor/cost.py`, `replay.py`, `labeler.py` already do
-   the measurement — reuse them, don't rebuild).
-2. **Report net cost vs. {no-index, rule-based}** per the spec's second "good
-   result" criterion, with every component reported raw (don't hide a
-   reads-faster/writes-slower trade behind the scalar).
-3. **Needs a live Postgres** (unlike Weeks 4–5): Postgres 16 with
-   `pg_stat_statements` preloaded + `autovacuum=off` (see environment section).
-4. **Report/demo:** fold Week-4 accuracy + Week-5 Laya + Week-6 outcomes into
-   the final write-up. The Week-5 verdict (Laya not competitive on accuracy) is
-   a legitimate finding — report it honestly alongside the cost outcomes.
+1. **Final report + demo (the one explicitly deferred deliverable).** Fold Week-4
+   accuracy + Week-5 Laya + Week-6 outcomes into the paper/demo. Nothing new to
+   measure — all numbers are in `docs/week{4,5,6}-findings.md` + the matching
+   `*-results.json`. The honest headline: *the tractable tabular models (RF /
+   XGBoost) are the best advisors on both dimensions; the typed decision model
+   (Laya) is not competitive at this data/compute scale.* Deadlines: code 12/3,
+   paper 12/4.
 
-Deliverable for Week 6: the net-cost comparison table on the held-out mix + the
-final report/demo.
+2. **Week 6.1 — adaptive closed-loop controller (Tier 1).** A planned extension
+   (`plans/Week 6.1 Plan.md`): wrap the trained RF/XGBoost in a loop over a
+   time-varying workload, scored on cumulative cost with index-churn charged.
+   Pre-flight already passed (`scripts/preflight_adaptive.py`): the models decide
+   fine from pre-index-observable features; the loop must warm present
+   candidates' usage stats (XGBoost needs it). This deviates from the original
+   "is Laya better?" question toward "adaptive ML vs. a baseline DB under drift."
 
 ### If you want a stronger Laya number first (optional)
 The Week-5 Laya result is a head-only fine-tune on ~390 items. Levers, in order:
 more confident training rows (the archetype generator can produce them), a
 full-encoder fine-tune on a bigger GPU (the 8 GB card OOM'd at checkpoint save),
-and a longer fine-tune. None are required for Week 6; the honest current verdict
-stands.
+and a longer fine-tune. None are required; the honest current verdict stands.
+To fold a GPU-produced Laya into the Week-6 cost table, emit a per-row
+predictions CSV (`scenario_id,table,column,predicted_action`) and pass it via
+`python scripts/compare_outcomes.py --laya-preds <csv> --score-only`.
 
 ---
 
@@ -219,17 +240,21 @@ src/advisor/   db, schema_loader, workload, candidates, cost (W1)
                scenarios, labeler, baselines, sensitivity (W3)
                models, metrics (W4)
                laya_model (W5)
+               outcomes, recommend (W6)
 scripts/       init_db, run_replay (W2), calibrate_bounds, generate_labels (W3)
                train_classical (W4)
                evaluate_laya, finetune_laya (W5)
+               compare_outcomes (W6), preflight_adaptive (W6.1 pre-flight)
 data/          decisions_v2.csv / .jsonl  <- TRAIN ON THESE
+               week6_state_costs.csv  <- measured state-cost cache (gitignored, W6)
 models/        laya-indexadvisor/  <- fine-tuned Laya checkpoint (gitignored, W5)
 docs/          experiment-spec.md, dataset-v2-findings.md, week4-findings.md,
                week4-results.json, week5-findings.md, week5-results.json,
+               week6-findings.md, week6-results.json,
                HANDOFF.md (this), milestone1-report.html/.pdf (uncommitted)
 research/      01..10 paper logs + SYNTHESIS.md
-plans/         General + Week 1–5 plans
-tests/         pytest suite (131 tests; DB tests skip without a server, Laya
+plans/         General + Week 1–5 plans, Week 6, Week 6.1
+tests/         pytest suite (146 tests; DB tests skip without a server, Laya
                tests skip without the `laya` dep)
 ```
 
