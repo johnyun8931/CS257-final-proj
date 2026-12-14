@@ -1,0 +1,79 @@
+@startuml class
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+
+class CandidateFeatures {
+  +table: str
+  +column: str
+  +query_frequency: float
+  +est_selectivity: float
+  +est_cardinality: float
+  +explain_startup_cost: float
+  +explain_total_cost: float
+  +explain_plan_rows: float
+  +index_exists: bool
+  +index_scans_observed: int
+  +index_size_bytes: int
+  +workload_write_rate: float
+  +column_write_rate: float
+}
+
+class CostModel {
+  +weights: dict
+  +bounds: dict
+  +score(components): CostResult
+}
+
+class CandidateLabel {
+  +reference_action: str
+  +confident: bool
+  +confidence: float
+  +benefit_delta: float
+  +outcomes: dict
+}
+
+class ClassicalAdvisor {
+  +name: str
+  +estimator
+  +fit(data): ClassicalAdvisor
+  +predict_proba(X)
+  +predict(X, index_exists, mask)
+}
+
+class RuleBasedAdvisor {
+  +thresholds: RuleThresholds
+  +decide(feats): Decision
+}
+
+class NoIndexAdvisor {
+  +decide(feats): Decision
+}
+
+class StateCost {
+  +present_score: float
+  +absent_score: float
+  +score_for(action): float
+}
+
+class MethodOutcome {
+  +net_cost: float
+  +raw_totals: dict
+  +action_counts: dict
+}
+
+class Evaluation {
+  +macro_f1: float
+  +per_action: list
+  +brier: float
+  +ece: float
+}
+
+CandidateFeatures --> CandidateLabel : labeled by A/B measurement
+CostModel --> CandidateLabel : scores actions
+ClassicalAdvisor ..> CandidateFeatures : consumes
+RuleBasedAdvisor ..> CandidateFeatures : consumes
+NoIndexAdvisor ..> CandidateFeatures : consumes
+ClassicalAdvisor --> Evaluation : scored by metrics
+StateCost --> MethodOutcome : aggregated into
+MethodOutcome ..> Evaluation : cost dimension
+@enduml

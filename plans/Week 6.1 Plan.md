@@ -1,6 +1,6 @@
 # Week 6.1 Plan — Adaptive Index Lifecycle Controller (Tier 1)
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** Comes **after** the static Week-6 outcome comparison, as an extension built on top of it (Week 6 is NOT replaced). Sequence: Weeks 1–5 (done) → **Week 6 (static net-cost comparison)** → **Week 6.1 (this — adaptive loop)** → report (deferred, out of scope for both runs).
 

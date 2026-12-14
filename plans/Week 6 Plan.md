@@ -1,6 +1,6 @@
 # Week 6 Plan — End-to-End Real-Database-Outcome Comparison
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** Sixth and final week. Weeks 1–3 built the pipeline + labeled dataset; Week 4 produced the classical accuracy results; Week 5 placed Laya next to them. Week 6 is the project's **second success dimension** — real database outcomes — and the deliverable that lets a reader say which advisor actually produces the cheapest database, not just which best reproduces the reference labels.
 

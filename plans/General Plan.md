@@ -21,5 +21,4 @@ Current ongoing tasks:
 10/7/2026
 
 - Created Proposal Plan and defined project research question.  
-- [Jeff Huang](mailto:jeff.huang@sjsu.edu): read week 1 objectives as a starting point for what should be done next  
 - Next meeting: after midterm on Friday or Saturday 10/16 or 10/17

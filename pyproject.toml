@@ -9,7 +9,6 @@ description = "Evaluating Jev-like typed decision models (Laya) for adaptive Pos
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
-    { name = "Jeff Huang" },
     { name = "John Yun" },
 ]
 dependencies = [

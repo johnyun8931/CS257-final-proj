@@ -1,0 +1,675 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Learned versus Heuristic Index-Lifecycle Advisors for PostgreSQL:
+A Measured-Outcome Comparison of Tabular Models and a Typed Decision Model}
+
+\author{\IEEEauthorblockN{John Yun}
+\IEEEauthorblockA{Department of Computer Science\\
+CS257 --- Database Systems\\
+\texttt{index-advisor} project}}
+
+\maketitle
+
+\begin{abstract}
+Choosing which secondary indexes to maintain is a recurring, high-stakes
+decision in relational database administration: an index speeds reads but taxes
+writes, consumes storage, and costs time to build. We study whether supervised
+decision models can automate single-column index-lifecycle actions
+---\,\textsc{create}, \textsc{keep}, \textsc{drop}, \textsc{no-op}\,--- for a
+PostgreSQL workload, and whether they outperform a transparent rule-based
+heuristic and a do-nothing baseline on two independent criteria: agreement with
+a reference policy, and the \emph{measured} cost of the database that results
+from following their advice. We construct a reproducible labeled dataset by
+differential A/B measurement on cloned database states under a declared,
+weighted cost objective, and we serialize each decision into a shared state
+consumed identically by two model families: gradient-boosted and
+random-forest tabular classifiers, and a non-autoregressive typed decision
+model (Laya). On a workload-mix holdout, both tabular models reach a macro-F1 of
+0.85--0.86 against the reference policy, far above the rule-based heuristic
+(0.49), and---\,crucially\,---both also yield lower \emph{measured} net cost on
+a live PostgreSQL than either baseline, satisfying our outcome criterion. The
+typed decision model, constrained by commodity single-GPU hardware to a
+head-only fine-tune, improves substantially over its zero-shot behavior
+(macro-F1 $0.35\!\to\!0.47$; expected calibration error $0.141\!\to\!0.063$) but
+does not reach the accuracy of the tabular models at this data and compute
+scale. We report raw cost components throughout so read/write/storage/build
+trade-offs are never hidden, and we quantify what a small scalar cost difference
+means in physical terms.
+\end{abstract}
+
+\begin{IEEEkeywords}
+index advisor, physical database design, auto-admin, PostgreSQL, gradient
+boosting, random forest, typed decision models, cost estimation
+\end{IEEEkeywords}
+
+\section{Introduction}
+Physical database design asks which auxiliary structures---chiefly secondary
+indexes---should exist to serve a given workload. The decision is intrinsically
+a trade-off. A B-tree index accelerates selective reads on its column, but every
+index slows inserts and updates that touch that column, occupies storage, and
+incurs a one-time build cost. Because workloads shift over time, the right set
+of indexes is not static: a column worth indexing under a read-heavy regime may
+be pure overhead under a write-heavy one. Database administrators therefore face
+a continual \emph{index lifecycle} decision for each candidate column: create an
+absent index, keep or drop an existing one, or leave things unchanged.
+
+Automating this decision is a classic ``auto-admin'' problem, and it is hard for
+three reasons. First, there is no universally correct answer: the quality of an
+index action depends on what one chooses to optimize (reads versus writes versus
+storage versus build time). Second, the benefit of an index is often small
+relative to measurement noise, so na\"ively labeling the ``best'' action is
+unreliable. Third, optimizer cost estimates---the cheap signal---are known to
+diverge from true runtime, so a credible method must ground its decisions in
+measured behavior.
+
+This paper asks a focused question: \emph{can a supervised decision model choose
+useful single-column index-lifecycle actions as well as classical tabular
+models and a rule-based heuristic, while keeping query performance and index
+costs competitive?} We make the comparison concrete and fair by (i) defining a
+single declared cost objective that scores every method on the same ruler, (ii)
+building a reproducible dataset whose labels come from \emph{measured} A/B
+outcomes rather than optimizer estimates, and (iii) judging every method on
+\emph{both} action-prediction accuracy and the measured cost of the database its
+recommendations produce.
+
+Our contributions are:
+\begin{itemize}
+\item A reproducible, measurement-grounded labeling pipeline that scores each
+candidate's allowed actions by differential A/B replay under a declared cost
+objective, emitting a continuous confidence and soft labels for near-ties.
+\item A single canonical decision state serialized into two drift-free
+views---a tabular feature row and a typed decision payload---so two very
+different model families are evaluated on identical inputs.
+\item An accuracy comparison (macro-F1, per-action precision/recall,
+probability calibration) and, independently, a measured net-cost comparison on a
+live PostgreSQL, with raw cost components reported so trade-offs are explicit.
+\item An honest account of a typed decision model's behavior under commodity
+hardware limits: large relative gains from a hardware-constrained fine-tune, but
+accuracy still short of the tabular models.
+\end{itemize}
+
+\section{Database Systems Challenge}
+The challenge addressed is \emph{index recommendation / auto-admin}: given a
+workload and database statistics, decide the lifecycle action for each candidate
+index. We restrict the action to one candidate single-column B-tree index at a
+time, with a state-conditioned action set: an absent index admits
+\{\textsc{create}, \textsc{no-op}\}, a present one admits \{\textsc{keep},
+\textsc{drop}\}. This keeps the action space tractable and every action reachable
+while preserving the essential tension of the problem.
+
+The core difficulty is \emph{benefit estimation under uncertainty}. The ``value''
+of an index is the change in workload cost it causes, which must be measured, not
+assumed, and which is frequently small enough to be swamped by run-to-run timing
+variance. A defensible method must therefore (a) declare what it optimizes, (b)
+measure outcomes rather than trust estimates, and (c) report its uncertainty.
+
+\section{Related Work}
+Modern index advisors decompose into three blocks---candidate generation, index
+selection, and benefit estimation~\cite{breaking}. Our design follows this
+decomposition: single-column candidates justified by workload clauses, a greedy
+per-candidate selection, and a measured benefit signal.
+
+The most active research thread, and the one most relevant to us, is
+\emph{benefit estimation}. Learned benefit estimators such as
+LIB~\cite{lib} and robust variants like RIB~\cite{rib} move away from raw
+optimizer what-if toward learned or measured signals, and RIB specifically
+targets the noisy-label problem by learning from differential benefit with
+robustness to conflicting labels---motivating our choice to label the measured
+delta and weight by confidence. Uncertainty-aware estimation (``Beauty'')
+\cite{beauty} shows that routing effort by uncertainty removes worst-case
+outcomes, and a refactored benefit-estimation pipeline~\cite{refactor} argues for
+cheap-first, expensive-only-where-needed measurement; both inform our continuous
+confidence signal even though we did not implement an adaptive measurement
+budget here. A recurring empirical finding across these works is that optimizer
+cost estimates are not a substitute for measured latency, which is why we retain
+optimizer \texttt{EXPLAIN} values strictly as \emph{features} and never as the
+label signal.
+
+Reinforcement-learning advisors (IA2~\cite{ia2}, AutoIndexer~\cite{autoindexer})
+optimize an online reward over index configurations and scale to large workloads,
+and they quantify how much \emph{joint} tuning can beat isolated per-candidate
+tuning. We deliberately do not adopt RL: our question is a supervised comparison
+of decision models against a fixed, measurement-derived reference, not an online
+control problem. We do borrow two ideas from that literature: action masking by
+index state, and workload-aware state construction.
+
+Decision models for index tuning are a credible emerging direction. LLM-based
+in-context advisors (LLMIA~\cite{llmia}) treat high-confidence labeled decisions
+as a demonstration pool, and a practical evaluation of LLM-driven tuning against
+a commercial advisor~\cite{llmvdta} cautions that such models exhibit high
+variance, so reliability and calibration must be measured rather than assumed.
+This directly shapes our evaluation: we report calibration alongside accuracy.
+Finally, workload- and data-drift benchmarking~\cite{neurbench} frames a
+train/test split across workload regimes as a principled generalization test,
+which is exactly the holdout we use.
+
+\section{Methodology and Design}
+
+\subsection{Design Goals}
+The system is built to make a \emph{fair, reproducible, measurement-grounded}
+comparison. Four goals follow: (1) a single declared cost objective that scores
+labels, baselines, and model recommendations identically; (2) measured outcomes
+as the label source, with optimizer estimates used only as features; (3) one
+canonical decision state serialized without drift into every model family's
+input; and (4) a generalization test by workload regime, not a random split.
+
+\subsection{Schema and Workload}
+We use a bounded order-processing schema---\texttt{customers},
+\texttt{orders}, \texttt{order\_items}---sized so a full experiment runs on a
+laptop. Only primary and foreign keys are indexed by default, so every candidate
+(non-key) index starts absent and all four actions are reachable. Six candidate
+single-column indexes are justified by \textsc{where}/\textsc{join}/
+\textsc{group by}/\textsc{order by} clauses in the workload: \texttt{orders.status},
+\texttt{orders.created\_at}, \texttt{orders.customer\_id},
+\texttt{customers.country}, \texttt{order\_items.order\_id}, and
+\texttt{order\_items.unit\_price}.
+
+Two named workload mixes define a holdout by regime. The \emph{baseline} mix is
+read-heavy (roughly 80\% reads / 20\% writes); the \emph{shifted} mix raises the
+write fraction and re-weights templates. Training uses the baseline mix; the
+shifted mix is held out for all evaluation, so train and test never share
+workload structure.
+
+\subsection{The Declared Cost Objective}
+Every method is judged by one scalar, lower being better:
+\begin{equation}
+\mathrm{score} = w_r\,\widehat{r} + w_w\,\widehat{o} + w_s\,\widehat{s} + w_b\,\widehat{b},
+\end{equation}
+where $\widehat{\cdot}$ denotes min--max normalization into $[0,1]$ against
+calibrated bounds, and the components are read runtime $r$, write overhead $o$,
+index storage $s$, and index build time $b$. We use
+$w_r{=}0.5,\,w_w{=}0.3,\,w_s{=}0.1,\,w_b{=}0.1$. This objective is a
+\emph{declared value judgment}, not objective truth: the weights encode ``this
+workload is read-leaning,'' are stated up front, and can be challenged. Its
+subjectivity is applied equally to every competitor, so the comparison is valid.
+Every component is also reported raw, so a reads-faster/writes-slower trade is
+never hidden behind the scalar.
+
+\subsection{Reference Labels by Differential A/B Measurement}
+We do not claim a universally correct index action. Instead, for each candidate
+we \emph{measure} the outcome of every allowed action and record the lowest-cost
+one as the \emph{reference action} under the declared objective. Because a
+single-column candidate's resulting state is binary---index present
+(\textsc{create}/\textsc{keep}) or absent (\textsc{no-op}/\textsc{drop})---we
+measure each distinct resulting state once and reuse it across the actions that
+share it. Index DDL and build time are applied and timed \emph{outside} the
+measured read/write window so build cost never contaminates write overhead. Each
+state is replayed under a measurement protocol (warm-up then measured passes,
+server-side \texttt{pg\_stat\_statements} timing, repeat-and-median with an
+inter-quartile spread). Because the same workload is measured on cloned states
+differing only in the index, shared overhead cancels---a differential (A/B)
+measurement. Figure~\ref{fig:seqlabel} shows the flow.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{sequence_label.png}
+\caption{Reference-label generation for one candidate. Both resulting states are
+measured once under the protocol; the reference action is the lower-cost state,
+and confidence is derived from the score gap relative to measurement spread.}
+\label{fig:seqlabel}
+\end{figure}
+
+A label carries more than a hard action. We record a continuous
+\emph{confidence} $=\mathrm{gap}/(\mathrm{gap}+\mathrm{spread})$, where gap is
+the cost-score difference between the two best actions and spread is their
+combined measured spread. A clear win (gap $>$ spread) yields a confident hard
+label; a near-tie yields a soft probability distribution over actions. This
+directly addresses the central difficulty: an index whose measured benefit sits
+inside the noise floor is labeled as a low-confidence near-tie rather than a
+spurious hard decision.
+
+\subsection{Workload Archetypes for Label Quality}
+An early, validated finding drove a key design choice. Under a realistic blended
+mix, any single index touches only a small fraction of the workload, so its
+measured effect is diluted below the noise floor and most labels become
+coin-flip near-ties. Measuring ``harder'' (more repeats, larger scale) did not
+help; concentrating the workload did. We therefore generate three workload
+\emph{archetypes} per candidate: \emph{blended} (the realistic mix; ambiguous
+middle), \emph{focused-read} (reads dominated by queries that use the
+candidate's column; the index decisively helps), and \emph{write-indexed}
+(updates dominated by writes to the candidate's column; the index decisively
+costs). The archetypes roughly double label confidence relative to the blended
+regime and produce confident labels spanning all four actions. The final dataset
+has 864 labeled decisions (144 scenarios $\times$ 6 candidates); 304 are
+confident and the confidence-weighted effective sample count is $\approx 351$.
+
+\subsection{Feature Extraction and the Shared State}
+Each decision is described by eleven features, collected per candidate directly
+from the live database and workload:
+\begin{itemize}
+\item \texttt{query\_frequency} --- normalized frequency of templates that index
+this column, derived from the workload mix.
+\item \texttt{est\_selectivity}, \texttt{est\_cardinality} --- estimated
+selected fraction and table cardinality, from \texttt{EXPLAIN} plan rows and
+\texttt{pg\_class.reltuples}.
+\item \texttt{explain\_startup\_cost}, \texttt{explain\_total\_cost},
+\texttt{explain\_plan\_rows} --- optimizer estimates, used \emph{as features
+only}.
+\item \texttt{index\_exists} --- the current index state (also fixes the legal
+action set).
+\item \texttt{index\_scans\_observed}, \texttt{index\_size\_bytes} --- usage and
+size from \texttt{pg\_stat\_user\_indexes}, read after warming real index usage.
+\item \texttt{workload\_write\_rate} --- write fraction of the mix.
+\item \texttt{column\_write\_rate} --- fraction of the workload whose writes
+touch \emph{this} candidate's column.
+\end{itemize}
+The last feature matters: total write rate cannot distinguish decisions whose
+correct action depends on whether writes hit the \emph{indexed} column, so
+without it two scenarios with opposite correct actions look identical to a model.
+
+A single canonical state object is serialized into two drift-free views: a flat
+tabular row for the classical models, and a \texttt{state} string plus a typed
+\texttt{choice} question (whose options are exactly the legal actions) for the
+typed decision model. Deriving both from one object guarantees the two model
+families see identical information.
+
+\subsection{Train/Test Split}
+The split is by workload mix: train on the baseline-mix rows, test on the
+held-out shifted-mix rows (432 each). We do not random-split, which would leak
+workload structure across train and test and inflate scores. This makes the test
+a genuine generalization-across-regime test, as recommended by drift-based
+benchmarking~\cite{neurbench}.
+
+\subsection{The Non-Learned Baselines and Why}
+Two non-learned advisors set the bar. \textsc{NoIndex} never maintains a
+candidate index (\textsc{no-op} if absent, \textsc{drop} if present); it is the
+lower bound. The \emph{rule-based} advisor is a transparent threshold heuristic:
+for an absent index it issues \textsc{create} when the column is queried often
+enough ($\geq 0.05$ normalized frequency), is selective enough
+(estimated selectivity $\leq 0.5$), and the workload is not too write-heavy
+(write rate $< 0.5$), else \textsc{no-op}; for a present index it issues
+\textsc{keep} when the index has been scanned at least once, else \textsc{drop}.
+
+We chose a threshold heuristic, rather than a cost-based what-if selector, as the
+primary bar for three reasons. (1) \emph{Interpretability}: its decisions reduce
+to inspectable conditions, so a disagreement with a learned model is explainable,
+and it faithfully represents the rules of thumb a human administrator actually
+uses. (2) \emph{Fairness of inputs}: it consumes exactly the same feature row the
+learned models consume, so the comparison isolates the decision function rather
+than confounding it with a different information source. (3) \emph{Tunability}:
+its thresholds live in configuration, so it is a genuine, improvable baseline
+rather than a straw man. A what-if selector built on hypothetical indexes is a
+reasonable heavier alternative, but it relies on optimizer estimates that the
+benefit-estimation literature repeatedly shows diverge from measured
+latency~\cite{lib,llmia}; making it the bar would judge the learned models
+against an estimate-based ruler rather than the measured one we deliberately
+adopt. It remains a sensible future comparator.
+
+\subsection{The Learned Tabular Models}
+We train a random forest and a gradient-boosted-tree classifier (XGBoost) on the
+eleven features to predict the reference action. Three decisions are made
+explicit. (1) \emph{Feature set}: exactly the eleven state features; pure
+identifiers are dropped, and the archetype label is deliberately excluded because
+it is a label-generation knob a deployed advisor cannot observe, so including it
+would leak the regime that produced the label. (2) \emph{Legal-action masking}:
+the models are trained on all four classes, but at prediction time illegal-action
+probabilities are zeroed and renormalized by the candidate's index state,
+mirroring both the rule-based advisor and the typed model's option set, so every
+method is judged on the same legal choice. (3) \emph{Confidence-weighted
+training}: each sample's weight is its label confidence, so near-ties contribute
+less than decisive decisions instead of being memorized as coin-flips.
+
+Hyperparameters were kept deliberately modest given the dataset size. The random
+forest uses 400 trees, a minimum of two samples per leaf, unrestricted depth, and
+\texttt{balanced\_subsample} class weighting on top of the per-sample confidence
+weights. XGBoost uses 300 trees, maximum depth 4, learning rate 0.05, row and
+column subsampling at 0.9, and $L_2$ regularization 1.0, with a
+\texttt{multi:softprob} objective.
+
+\subsection{The Typed Decision Model}
+The typed decision model (Laya) is a non-autoregressive ``System~1'' decision
+engine that answers a typed \texttt{choice} question over a serialized state in a
+single forward pass, emitting calibrated per-option probabilities without text
+generation. It consumes the typed view of the same canonical state, with its
+options restricted to the legal actions. We evaluate it zero-shot (the published
+checkpoint) and after a supervised fine-tune on the training-mix labels, using
+confident labels as hard targets and near-tie labels as soft teacher
+distributions, with calibration temperatures fit on a held-out slice of the
+training mix.
+
+\section{Architecture}
+Figure~\ref{fig:usecase} shows system functionality: an operator drives dataset
+generation, model training, typed-model evaluation, and the net-cost comparison,
+while the PostgreSQL instance is the measured environment. Dataset generation
+includes per-candidate feature extraction and A/B outcome measurement; the
+comparison includes the non-learned baselines and the trained models.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{usecase.png}
+\caption{Use-case view of the advisor comparison system.}
+\label{fig:usecase}
+\end{figure}
+
+Figure~\ref{fig:deploy} shows the software and hardware components. A CPU
+workstation hosts the advisor toolkit (feature extraction, workload replay, cost
+model, labeler, tabular models, outcome comparator) and the committed decision
+dataset. A Dockerized PostgreSQL~16 with \texttt{pg\_stat\_statements} preloaded
+is the disposable measured database. The typed decision model runs on an optional
+GPU host and consumes the committed typed view of the dataset, so no model
+coupling crosses the measurement boundary.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.96\columnwidth]{deployment.png}
+\caption{Deployment/component view. The measured database is isolated and
+disposable; the typed model reads the committed dataset view rather than coupling
+to the measurement path.}
+\label{fig:deploy}
+\end{figure}
+
+The labeling interaction (Fig.~\ref{fig:seqlabel}, introduced earlier) is the
+heart of the measurement architecture: seed, set start state, measure both
+resulting states under the protocol with build time excluded, and derive the
+reference action and confidence.
+
+\section{Evaluation}
+
+\subsection{Methodology}
+We evaluate on the held-out shifted mix on two independent axes. Axis one,
+\emph{action-prediction accuracy}, reports macro-F1 across the four actions
+(primary), per-action precision/recall, and probability calibration via the
+multiclass Brier score and expected calibration error (ECE). Because the dataset
+is modest, we report variance two ways for the tabular models: five-fold
+stratified cross-validation on the training mix, and the held-out score averaged
+over five random seeds. Axis two, \emph{measured database outcome}, applies each
+method's recommended actions on the live database and scores the resulting net
+cost; a method is considered good only if its net cost is no worse than the
+better of \{no-index, rule-based\}.
+
+\subsection{Why the Approach Is Sound}
+The reference labels come from measured A/B outcomes, not estimates, and the
+same cost objective defines the labels, scores the baselines, and scores the
+models' recommendations; the conclusion is therefore comparative under a shared
+ruler. Legal-action masking makes every method answer the same question. The
+holdout is by regime, so accuracy reflects generalization rather than
+memorization. These choices align with the benefit-estimation and drift
+literature~\cite{rib,lib,neurbench}.
+
+\subsection{Algorithms: Intuition, Correctness, Complexity}
+The \emph{labeler} is a deterministic argmin over measured action costs; its
+correctness rests on the differential measurement (shared overhead cancels) and
+on excluding build time from the measured window. For $n$ candidates it performs
+$O(n)$ A/B measurements, each dominated by workload replay. The \emph{rule-based}
+advisor is $O(1)$ per candidate. The \emph{tree models} cost
+$O(T\,m\log m)$ to train ($T$ trees, $m$ samples) and $O(T\,d)$ per prediction
+($d$ depth); inference over the holdout is milliseconds. The \emph{outcome
+comparator} exploits the binary resulting state: it measures each candidate's two
+states once and then scores \emph{every} method by table lookup, so adding a
+method costs no additional measurement---an $O(n)$ measurement phase followed by
+$O(n)$ scoring per method (Fig.~\ref{fig:seqcompare}).
+
+\subsection{Action-Prediction Accuracy}
+Table~\ref{tab:acc} and Fig.~\ref{fig:acc} report macro-F1 on the holdout. Both
+tabular models clear the rule-based bar decisively (0.861 and 0.851 versus
+0.493), and the no-index policy trails at 0.384 because it can never issue
+\textsc{create} or \textsc{keep}. The held-out numbers match the training
+cross-validation means (0.864 and 0.837), and seed variance is negligible
+($\pm0.002$), so the gain is generalization across the mix shift, not overfitting
+to the training regime (Fig.~\ref{fig:var}).
+
+\begin{table}[t]
+\caption{Action-prediction accuracy on the held-out shifted mix.}
+\label{tab:acc}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Method & macro-F1 & Brier & ECE \\
+\midrule
+No-index baseline & 0.384 & --- & --- \\
+Rule-based baseline & 0.493 & --- & --- \\
+Random Forest & \textbf{0.861}\,$\pm$\,0.002 & 0.176 & 0.024 \\
+XGBoost & 0.851\,$\pm$\,0.002 & 0.193 & 0.048 \\
+Laya (zero-shot) & 0.345 & 0.545 & 0.141 \\
+Laya (fine-tuned) & 0.466 & 0.498 & 0.063 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{accuracy_macrof1.png}
+\caption{Macro-F1 on the held-out mix. Error bars are the seed standard
+deviation for the learned models.}
+\label{fig:acc}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{variance.png}
+\caption{Training cross-validation (circles) versus held-out per-seed macro-F1
+(crosses). The two agree, indicating generalization rather than overfitting.}
+\label{fig:var}
+\end{figure}
+
+Per-action behavior (Fig.~\ref{fig:conf}, left two panels) shows no action
+collapses for the tree models: every action has F1 $\geq 0.78$. The rule-based
+baseline, by contrast, nearly never issues a correct \textsc{drop} on the shifted
+mix (per-action F1 $\approx 0.05$): its fixed thresholds were implicitly tuned for
+a read-heavy regime and do not adapt when writes rise---exactly the brittleness a
+learned model is meant to close. Calibration is strong for both tree models (ECE
+$0.024$ and $0.048$), so their reported confidence tracks correctness without any
+post-hoc calibration.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{confusion.png}
+\caption{Confusion matrices on the held-out mix (reference action on the
+vertical axis, predicted on the horizontal). The tree models populate all four
+actions; zero-shot Laya collapses to a single action per index state; fine-tuning
+restores all four actions.}
+\label{fig:conf}
+\end{figure*}
+
+\subsection{The Typed Decision Model Under Hardware Limits}
+The typed model's result is shaped by a hard constraint: fine-tuning ran on a
+single commodity 8\,GB GPU, on which a full-encoder fine-tune exhausted memory at
+the checkpoint-save step. We therefore froze the encoder and fine-tuned only the
+decision head, on $\approx 390$ training items. Within that constraint, the gains
+are clear and in the right direction (Fig.~\ref{fig:laya}). Zero-shot, the
+published checkpoint \emph{collapses} to a single action per index state
+(\textsc{no-op} for every absent candidate, \textsc{keep} for every present one),
+giving macro-F1 0.345 and poor calibration (ECE 0.141). The head-only fine-tune
+breaks the collapse---all four actions appear (Fig.~\ref{fig:conf}, right
+panel)---lifting macro-F1 to 0.466 and roughly halving ECE to 0.063, i.e.\
+tree-level calibration quality. This shows the model \emph{can} learn the
+reference policy's structure from this data; it simply does not reach the tabular
+models' accuracy at this data and compute scale. We do not claim the ceiling has
+been reached: a larger confident-label set and a full-encoder fine-tune on a
+larger GPU are the obvious, untested levers. Consistent with cautions in the
+LLM-tuning literature~\cite{llmvdta}, we report this as calibration-plus-accuracy
+rather than a single average.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{laya_improvement.png}
+\caption{Typed decision model: zero-shot versus head-only fine-tune. Fine-tuning
+raises macro-F1, lowers ECE, and restores all four actions.}
+\label{fig:laya}
+\end{figure}
+
+\subsection{Measured Database Outcomes}
+Accuracy is only half the question. Table~\ref{tab:cost} and Fig.~\ref{fig:cost}
+report the measured net cost of following each method's recommendations over the
+432 held-out candidates, scored on a live PostgreSQL under the measurement
+protocol (repeat-and-median, four repeats). Both tree models achieve a lower net
+cost than either baseline: Random Forest 0.1126 and XGBoost 0.1123, versus
+rule-based 0.1217 and no-index 0.1540. Both satisfy the outcome criterion
+(no worse than the better baseline), so they win \emph{both} axes
+(Fig.~\ref{fig:2d}).
+
+\begin{table}[t]
+\caption{Measured net cost on the held-out mix (lower is better) and raw totals
+over 432 candidates.}
+\label{tab:cost}
+\centering
+\begin{tabular}{lccccc}
+\toprule
+Method & net & read\,(s) & write\,(s) & stor.\,(MB) & build\,(s) \\
+\midrule
+No-index & 0.1540 & 271.2 & 0.54 & 0 & 0.0 \\
+Rule-based & 0.1217 & 140.0 & 0.60 & 1083 & 18.0 \\
+Random Forest & \textbf{0.1126} & 153.9 & 0.54 & 598 & 10.5 \\
+XGBoost & \textbf{0.1123} & 152.7 & 0.54 & 568 & 8.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{netcost.png}
+\caption{Net cost (left) and the raw-component trade-off, each component
+normalized to its maximum (right). The learned models trade a small read
+increase for roughly half the storage and build cost.}
+\label{fig:cost}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{two_dimensions.png}
+\caption{Both success dimensions. The learned models occupy the best region:
+high macro-F1 and low measured net cost.}
+\label{fig:2d}
+\end{figure}
+
+\subsection{What the Cost Difference Means}
+The learned-versus-rule-based net-cost gap ($\approx 0.009$) looks small on a
+$[0,1]$ scale, so we quantify it. First, the full span across all four methods
+is only $0.1123$ to $0.1540$, so the gap is $\approx 22\%$ of the entire
+best-to-worst range and $\approx 7.5\%$ lower cost relative to the rule-based
+value---middleweight, not noise. Second, the raw components tell the real story.
+The rule-based advisor cuts read time hardest (140\,s) but over-indexes: it keeps
+almost every present index and pays 1.08\,GB of storage and 18\,s of build time.
+The learned models capture $\approx 90\%$ of that read benefit ($\approx 153$\,s)
+at roughly half the storage ($\approx 580$\,MB) and half the build time
+(8--10\,s), by dropping or declining indexes whose cost outweighs their read
+value. The scalar understates this because read carries weight 0.5 while storage
+and build carry only 0.1 each; under a storage- or write-sensitive weighting the
+same behavior would widen the learned models' advantage. The robust finding is
+qualitative: comparable read performance at roughly half the index maintenance
+cost.
+
+\subsection{Example System Run}
+A training run reads the committed tabular dataset (CPU-only, no database) and
+prints the accuracy comparison of Table~\ref{tab:acc} with per-action detail and
+cross-validation variance. The outcome comparison stands up a disposable
+PostgreSQL, measures both resulting states for each held-out candidate once
+(checkpointing to a cache), and prints the net-cost table of Table~\ref{tab:cost}
+with the raw-component breakdown and the per-method verdict against the outcome
+criterion. Both runs emit machine-readable result files that drive the figures in
+this paper.
+
+\section{Implementation}
+Figure~\ref{fig:class} shows the principal classes. A \texttt{CandidateFeatures}
+record is the canonical state; the labeler turns it into a \texttt{CandidateLabel}
+by scoring allowed actions with the \texttt{CostModel}. Advisors
+(\texttt{ClassicalAdvisor} wrapping the tree estimators, plus the rule-based and
+no-index advisors) consume \texttt{CandidateFeatures} and are scored by an
+\texttt{Evaluation} on the accuracy axis. For the cost axis, a \texttt{StateCost}
+caches each candidate's two measured resulting states, and a \texttt{MethodOutcome}
+aggregates a method's recommended actions into a net cost.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{class.png}
+\caption{Principal classes and their relationships.}
+\label{fig:class}
+\end{figure}
+
+Figure~\ref{fig:seqcompare} shows the outcome-comparison interaction: measure
+each candidate's two resulting states once (checkpointed), gather every method's
+recommendations from the committed features, then aggregate each method's net
+cost by cache lookup. Measuring once and scoring by lookup is what keeps the
+comparison a fair A/B and avoids re-measuring per method.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\columnwidth]{sequence_compare.png}
+\caption{Interaction view of the net-cost comparison: measure once, score every
+method from the cache.}
+\label{fig:seqcompare}
+\end{figure}
+
+Figure~\ref{fig:activity} details the per-candidate pipeline: fix the legal
+action set from the index state, extract features, measure both resulting states
+(build time outside the measured window), then emit a confident hard label or a
+soft near-tie distribution, writing both the tabular and typed views.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.80\columnwidth]{activity.png}
+\caption{Activity view of the per-candidate decision-and-measurement pipeline.}
+\label{fig:activity}
+\end{figure}
+
+\section{Conclusions and Future Work}
+On a measurement-grounded, regime-holdout comparison, classical tabular
+models---random forest and gradient-boosted trees---are the strongest
+single-column index-lifecycle advisors we studied. They reproduce the
+measured-outcome reference policy with macro-F1 0.85--0.86, far above a tunable
+rule-based heuristic, and, following their advice, they produce a database with
+lower measured net cost than either baseline, trading a small read increase for
+roughly half the index storage and build cost. The typed decision model is a
+credible but, at this data and commodity-GPU scale, not-yet-competitive
+alternative on accuracy; its substantial fine-tuning gains and tree-level
+calibration suggest headroom that larger hardware and more confident labels could
+unlock.
+
+Three lessons stand out. First, \emph{the label signal, not the model, was the
+hard part}: workload focus, not more measurement, turned coin-flip labels into
+decisive ones. Second, \emph{report raw components}: a nearly tied scalar hid a
+two-fold difference in index maintenance cost. Third, \emph{measure outcomes, not
+estimates}: the whole comparison rests on scoring the database that actually
+results from each recommendation.
+
+The clearest threat to external validity is that labeling scores each candidate
+independently and so ignores index interactions, which joint-tuning work shows
+can be large~\cite{breaking,autoindexer}. Beyond addressing interactions, the
+natural next step is a closed-loop controller that re-invokes a trained model as
+the workload drifts over time, scoring cumulative cost with index churn charged;
+a preliminary analysis confirms the trained models decide adequately from
+features observable before an index exists, which is the precondition such a loop
+requires.
+
+\begin{thebibliography}{00}
+\bibitem{breaking} W.~Zhou, C.~Lin, X.~Zhou, and G.~Li, ``Breaking It Down: An
+In-depth Study of Index Advisors,'' \emph{Proc. VLDB Endowment}, 2024.
+\bibitem{rib} W.~Wu \emph{et al.} (Microsoft Research), ``RIB: Robust
+Learning-based Index Benefit Estimation,'' \emph{Proc. ACM SIGMOD}, 2024.
+\bibitem{beauty} T.~Yu \emph{et al.}, ``Can Uncertainty Quantification Improve
+Learned Index Benefit Estimation?,'' 2024.
+\bibitem{lib} J.~Shi \emph{et al.}, ``Learned Index Benefits: Machine
+Learning Based Index Performance Estimation,'' \emph{Proc. VLDB Endowment}, 2022.
+\bibitem{refactor} W.~Zou \emph{et al.}, ``Refactoring Index Tuning Process with
+Benefit Estimation,'' \emph{Proc. VLDB Endowment}, 2024.
+\bibitem{ia2} T.~Wang and E.~Yoneki, ``IA2: Instance-Aware Index Advisor with
+Reinforcement Learning for Diverse Workloads,'' Univ. of Cambridge, 2025.
+\bibitem{autoindexer} T.~Wang and E.~Yoneki, ``AutoIndexer: A Reinforcement
+Learning-Enhanced Index Advisor Towards Scaling Workloads,'' Univ. of Cambridge,
+2025.
+\bibitem{llmia} X.~Zhao, X.~Huang, H.~Li, J.~Zhang \emph{et al.}, ``LLMIA: An
+Out-of-the-Box Index Advisor via In-Context Learning with LLMs,'' Renmin Univ.\
+of China; ByteDance, 2025.
+\bibitem{neurbench} Z.~Zhao, H.~Gao, N.~Xing, L.~Zeng, M.~Zhang, G.~Chen,
+M.~Rigger, and B.~C.~Ooi, ``NeurBench: Benchmarking Learned Database Components
+with Data and Workload Drift Modeling,'' NUS; BIT; Zhejiang Univ., 2025.
+\bibitem{llmvdta} Wang \emph{et al.}, ``Evaluating the Practical Effectiveness of
+LLM-Driven Index Tuning on Microsoft SQL Server,'' 2025.
+\end{thebibliography}
+
+\end{document}

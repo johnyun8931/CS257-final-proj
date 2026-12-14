@@ -1,0 +1,29 @@
+@startuml sequence_compare
+skinparam shadowing false
+title Net-cost comparison on the held-out mix (measure once, score every method)
+
+participant "Comparator" as C
+participant "Labeler" as LB
+participant "StateCost\ncache" as CACHE
+participant "Recommenders\n(baselines, RF, XGB)" as R
+participant "Aggregator" as AG
+database "PostgreSQL" as PG
+
+loop for each held-out candidate
+  C -> LB : measure both resulting states
+  LB -> PG : A/B replay (present + absent)
+  LB --> C : present_score, absent_score, raw
+  C -> CACHE : append (checkpointed)
+end
+
+C -> R : recommendations per method\n(from committed features)
+R --> C : action per candidate
+
+loop for each method
+  C -> AG : aggregate(recs, cache)
+  AG -> CACHE : look up resulting-state cost
+  AG --> C : net_cost + raw totals + verdict
+end
+
+C -> C : rank methods; check\nnet cost vs. {no-index, rule-based}
+@enduml

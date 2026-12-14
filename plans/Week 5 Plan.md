@@ -1,6 +1,6 @@
 # Week 5 Plan — Evaluate / Fine-tune Laya vs. the Classical Models
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** Fifth of six weeks. Weeks 1–3 built the measurement pipeline and the labeled dataset; Week 4 trained the classical models and produced the first accuracy results. This week puts **Laya** next to them on the same held-out mix. Week 6 then does the end-to-end live-database outcome comparison + report/demo.
 

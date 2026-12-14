@@ -1,0 +1,35 @@
+@startuml activity
+skinparam shadowing false
+title Per-candidate decision-and-measurement pipeline
+
+start
+:Read candidate (table, column)\nand current index state;
+if (index exists?) then (absent)
+  :legal actions = {CREATE, NO-OP};
+else (present)
+  :legal actions = {KEEP, DROP};
+endif
+
+:Extract decision-state features\n(EXPLAIN + catalog + pg_stat_*\n+ workload-derived rates);
+
+fork
+  :Build index (timed outside\nmeasured window);
+  :Replay workload -> read/write;
+  :Score PRESENT state;
+fork again
+  :Drop index;
+  :Replay workload -> read/write;
+  :Score ABSENT state;
+end fork
+
+:reference action = argmin(score);
+:confidence = gap / (gap + spread);
+
+if (gap > combined spread?) then (yes)
+  :emit confident hard label (expected);
+else (no)
+  :emit soft label distribution (gold);
+endif
+:write tabular + typed-decision views;
+stop
+@enduml

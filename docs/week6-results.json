@@ -1,7 +1,7 @@
 {
   "meta": {
     "dataset": "decisions_v2.csv",
-    "cache": "C:\\Users\\johny\\Desktop\\School Office\\CS257\\Final Project\\index-advisor\\data\\week6_state_costs.csv",
+    "cache": "data/week6_state_costs.csv",
     "repeats": 4,
     "queries_per_pass": 25,
     "seed": 0,

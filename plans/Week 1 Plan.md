@@ -1,6 +1,6 @@
 # Week 1 Plan — Experiment Specification & Project Skeleton
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** This is the first of a six-week schedule and the first of three plans (Weeks 1–3) that target the **Milestone-1 checkpoint (~60% complete) due 11/3/2026**. Later deadlines: code due 12/3/2026, report due 12/4/2026. Treat this as a one-person team.
 

@@ -1,0 +1,29 @@
+@startuml usecase
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+actor "Researcher /\nDBA" as U
+actor "PostgreSQL\n(measured DB)" as DB
+
+rectangle "Index Lifecycle Advisor Comparison System" {
+  usecase "Generate labeled\ndecision dataset" as UC1
+  usecase "Extract per-candidate\ndecision state" as UC2
+  usecase "Measure action outcomes\n(A/B replay)" as UC3
+  usecase "Train tabular models\n(RF, XGBoost)" as UC4
+  usecase "Evaluate typed\ndecision model (Laya)" as UC5
+  usecase "Score baselines\n(no-index, rule-based)" as UC6
+  usecase "Compare net cost\non held-out mix" as UC7
+}
+
+U --> UC1
+U --> UC4
+U --> UC5
+U --> UC7
+UC1 ..> UC2 : <<include>>
+UC1 ..> UC3 : <<include>>
+UC7 ..> UC6 : <<include>>
+UC7 ..> UC4 : <<include>>
+UC2 --> DB
+UC3 --> DB
+@enduml

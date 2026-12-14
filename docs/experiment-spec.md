@@ -1,7 +1,7 @@
 # Experiment Specification
 
 > Frozen scope for "Evaluating Jev-Like Decision Models for Adaptive Index
-> Lifecycle Management" (Jeff Huang, John Yun). Weeks 2–3 add behavior on top of
+> Lifecycle Management" (John Yun). Weeks 2–3 add behavior on top of
 > this; they do not re-decide scope.
 
 ## Research Question

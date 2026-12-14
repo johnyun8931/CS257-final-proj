@@ -6,7 +6,7 @@
 > paper/demo, folding in Weeks 1–5, remains a separate deferred deliverable.
 >
 > Project: *Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle
-> Management* (Jeff Huang, John Yun). Sources: `docs/week6-findings.md`,
+> Management* (John Yun). Sources: `docs/week6-findings.md`,
 > `docs/week6-results.json`, `config/cost_score.yaml`, `docs/experiment-spec.md`.
 
 ---

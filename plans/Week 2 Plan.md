@@ -1,6 +1,6 @@
 # Week 2 Plan — Workload Replay, Feature Extraction & Shared Decision-State
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** Second of six weeks, second of three plans (Weeks 1–3) targeting the **Milestone-1 checkpoint (~60% complete) due 11/3/2026**. Treat this as a one-person team. Week 1 froze the experiment spec and stood up the project skeleton; this week turns that static spec into a running measurement pipeline. Week 3 then uses this pipeline to produce labeled decisions and baselines.
 

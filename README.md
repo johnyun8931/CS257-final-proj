@@ -6,7 +6,7 @@ candidate indexes under a changing workload, and comparing Laya against Random
 Forest, boosted-tree, and rule-based baselines on both action-prediction
 accuracy and real database outcomes.
 
-CS257 final project — Jeff Huang, John Yun.
+CS257 final project — John Yun.
 
 ## Frozen scope
 

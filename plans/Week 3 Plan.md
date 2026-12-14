@@ -1,6 +1,6 @@
 # Week 3 Plan — Controlled Labeling & Baseline Advisors
 
-**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (Jeff Huang, John Yun)
+**Project:** Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management (John Yun)
 
 **Where this sits in the schedule:** Third of six weeks, final of three plans (Weeks 1–3) and the one that delivers the substrate for the **Milestone-1 checkpoint (~60% complete) due 11/3/2026**. Treat this as a one-person team. Week 1 froze the experiment spec and skeleton; Week 2 built the workload-replay + feature-extraction + shared-decision-state pipeline; this week uses that pipeline to produce **reference-policy labels** (the best action per candidate under the declared cost objective — a reference, not objective ground truth) and the non-learned baselines the models must beat. Weeks 4–5 then train and evaluate the classical models and Laya against this dataset.
 

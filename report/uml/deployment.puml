@@ -1,0 +1,37 @@
+@startuml deployment
+skinparam shadowing false
+skinparam componentStyle rectangle
+
+node "Workstation (CPU)" {
+  component "Advisor Toolkit\n(Python)" as TK
+  component "Feature Extraction" as FE
+  component "Workload Replay\n(measurement protocol)" as RP
+  component "Cost Model\n(declared objective)" as CM
+  component "Labeler\n(A/B measurement)" as LB
+  component "Tabular Models\nRF / XGBoost" as ML
+  component "Outcome Comparator" as OC
+  database "Decision dataset\n(CSV / JSONL)" as DS
+}
+
+node "PostgreSQL 16\n(Docker container)" as PG {
+  component "pg_stat_statements" as PGSS
+  database "Disposable test DB\n(schema + seed data)" as TDB
+}
+
+node "GPU host (optional)" as GPU {
+  component "Laya typed\ndecision model" as LY
+}
+
+TK --> FE
+TK --> LB
+LB --> RP
+LB --> CM
+RP --> PG
+FE --> PG
+PGSS -down-> TDB
+LB --> DS
+ML --> DS
+OC --> ML
+OC --> RP
+LY ..> DS : reads JSONL view
+@enduml

@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Milestone 1 Status Report — Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management</title>
+<style>
+  @page { size: letter; margin: 1in 0.9in; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", Calibri, Arial, sans-serif;
+    font-size: 10.6pt; line-height: 1.42; color: #1a1a1a; margin: 0;
+  }
+  h1 { font-size: 20pt; margin: 0 0 2px; color: #0b3d61; }
+  h2 {
+    font-size: 13.5pt; color: #0b3d61; margin: 20px 0 6px;
+    border-bottom: 2px solid #0b3d61; padding-bottom: 3px;
+  }
+  h3 { font-size: 11.3pt; color: #14507e; margin: 12px 0 4px; }
+  h2, h3 { break-after: avoid; }
+  .subtitle { font-size: 11pt; color: #444; margin: 0 0 2px; }
+  .meta { font-size: 9.5pt; color: #666; margin: 0 0 4px; }
+  p { margin: 5px 0; }
+  ul, ol { margin: 5px 0 5px 0; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code {
+    font-family: "Consolas", "Courier New", monospace; font-size: 9.2pt;
+    background: #f1f4f7; padding: 0 3px; border-radius: 3px;
+  }
+  pre {
+    font-family: "Consolas", "Courier New", monospace; font-size: 8.5pt;
+    background: #0f2430; color: #d7e3ea; padding: 9px 11px; border-radius: 5px;
+    overflow-x: auto; line-height: 1.32; white-space: pre-wrap; word-break: break-word;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 7px 0; font-size: 9.4pt; }
+  th, td { border: 1px solid #b9c6d1; padding: 3px 6px; text-align: left; vertical-align: top; }
+  th { background: #e4edf3; color: #0b3d61; }
+  tr:nth-child(even) td { background: #f6f9fb; }
+  .nowrap { white-space: nowrap; }
+  .callout {
+    background: #fff6e6; border-left: 4px solid #e0a419; padding: 7px 11px;
+    margin: 8px 0; font-size: 9.7pt;
+  }
+  .good { color: #137333; font-weight: 600; }
+  .warn { color: #b06000; font-weight: 600; }
+  .page-break { page-break-before: always; }
+  .diagram { width: 100%; margin: 8px 0; }
+  .caption { font-size: 8.8pt; color: #555; font-style: italic; margin: 2px 0 10px; }
+  .two-col { display: flex; gap: 14px; }
+  .two-col > div { flex: 1; }
+  .small { font-size: 9pt; color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Milestone 1 — Status Report</h1>
+<p class="subtitle">Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle Management</p>
+<p class="meta">CS257 Final Project &nbsp;•&nbsp; John Yun &nbsp;•&nbsp; Milestone 1 due 11/3/2026 &nbsp;•&nbsp; Target: ~60% complete</p>
+
+<p>This project asks whether a <strong>Jev-like typed decision model</strong> (Laya) can make
+effective PostgreSQL index-lifecycle decisions — <strong>CREATE / KEEP / DROP / NO-OP</strong> —
+for a changing workload, and how its choices compare against Random Forest, boosted-tree, and
+rule-based baselines. Methods are judged on <em>both</em> action-prediction accuracy and real
+database outcomes (read runtime, write overhead, storage/build cost). Milestone 1 covers the
+first three of six weeks: the frozen experiment specification, a reproducible measurement
+pipeline, and a labeled decision dataset with non-learned baselines — the substrate the learned
+models (Weeks 4–6) are trained and evaluated against.</p>
+
+<h2>1. Project Responsibilities</h2>
+<p>Milestone 1 implementation responsibilities are listed below.</p>
+<table>
+  <tr><th>Member</th><th>Role</th><th>Responsibilities in Milestone 1</th></tr>
+  <tr>
+    <td class="nowrap">John Yun</td>
+    <td>Lead implementation &amp; infrastructure</td>
+    <td>Repository, CI/CD, DB tooling, workload replay &amp; measurement protocol, feature
+        extraction, decision-state serializer, labeler, baselines, cost-score calibration,
+        dataset generation, testing.</td>
+  </tr>
+</table>
+
+<h2>2. Server / System Software / Hardware Configuration</h2>
+<table>
+  <tr><th>Layer</th><th>Configuration</th></tr>
+  <tr><td class="nowrap">Language / runtime</td><td>Python 3.10+ (developed on CPython 3.13); packaged with <code>pyproject.toml</code> (setuptools)</td></tr>
+  <tr><td class="nowrap">Core libraries</td><td><code>psycopg[binary]</code> 3.2, <code>pandas</code> 2.2, <code>scikit-learn</code> 1.5, <code>xgboost</code> 2.1, <code>pyyaml</code> 6.0 (pinned)</td></tr>
+  <tr><td class="nowrap">Model dependency</td><td>Laya + <code>laya-train</code> fine-tuning tools (optional extra; required from Week 5)</td></tr>
+  <tr><td class="nowrap">Database</td><td>PostgreSQL 16, run as an isolated, disposable instance; <code>pg_stat_statements</code> preloaded; <code>autovacuum=off</code> during measurement</td></tr>
+  <tr><td class="nowrap">Dev / CI DB</td><td>Dockerized <code>postgres:16</code> container (local and GitHub Actions)</td></tr>
+  <tr><td class="nowrap">Test / lint</td><td><code>pytest</code> 8.3 (87 tests), <code>ruff</code> 0.6 lint; DB-backed tests gated on a reachable server</td></tr>
+  <tr><td class="nowrap">CI/CD</td><td>GitHub Actions (<code>ruff</code> + <code>pytest</code> on push/PR) against a PostgreSQL service container</td></tr>
+  <tr><td class="nowrap">Compute</td><td>Classical models run on CPU; Laya fine-tuning (Week 5) on local GPU or free Colab/Kaggle 2×T4</td></tr>
+  <tr><td class="nowrap">Isolation</td><td>All DDL/data confined to a disposable DB named by <code>INDEX_ADVISOR_DB</code>; no shared/production instance is touched</td></tr>
+</table>
+
+<h2>3. Project Definition</h2>
+<p><strong>Research question.</strong> Can Laya, given a structured workload state and a typed
+choice question, make index-lifecycle decisions as effectively as Random Forest, boosted-tree,
+and rule-based baselines, while keeping query performance and index costs competitive? Each
+decision concerns one candidate single-column index in one workload scenario; allowed actions
+depend on the current index state (absent ⇒ {CREATE, NO-OP}; present ⇒ {KEEP, DROP}).</p>
+
+<h3>Functional requirements</h3>
+<table>
+  <tr><th>#</th><th>Requirement</th><th>Status</th></tr>
+  <tr><td>F1</td><td>Build and seed a bounded, disposable PostgreSQL schema deterministically</td><td class="good">Done</td></tr>
+  <tr><td>F2</td><td>Parse a workload spec into read/write query templates with frequencies and two mixes</td><td class="good">Done</td></tr>
+  <tr><td>F3</td><td>Enumerate candidate single-column indexes and legal actions per index state</td><td class="good">Done</td></tr>
+  <tr><td>F4</td><td>Replay a workload and measure read runtime / write overhead server-side</td><td class="good">Done</td></tr>
+  <tr><td>F5</td><td>Extract per-candidate decision-state features from EXPLAIN + catalog stats</td><td class="good">Done</td></tr>
+  <tr><td>F6</td><td>Serialize one decision state into both a tabular row and a Laya typed-choice payload</td><td class="good">Done</td></tr>
+  <tr><td>F7</td><td>Label each candidate's reference action via controlled A/B index comparison</td><td class="good">Done</td></tr>
+  <tr><td>F8</td><td>Implement no-index and rule-based baseline advisors</td><td class="good">Done</td></tr>
+  <tr><td>F9</td><td>Export a labeled dataset as CSV (tabular) and JSONL (Laya <code>laya-train</code>) with a holdout</td><td class="good">Done</td></tr>
+  <tr><td>F10</td><td>Report weight-sensitivity of the reference labels</td><td class="good">Done</td></tr>
+  <tr><td>F11</td><td>Train Random Forest + boosted-tree models</td><td class="warn">Week 4</td></tr>
+  <tr><td>F12</td><td>Evaluate / fine-tune Laya and compare all methods</td><td class="warn">Weeks 5–6</td></tr>
+</table>
+
+<h3>Non-functional requirements</h3>
+<ul>
+  <li><strong>Reproducibility</strong> — fixed seeds; the schema, workload, scenarios, and dataset regenerate identically. <span class="good">Met.</span></li>
+  <li><strong>Isolation / safety</strong> — all work on a disposable DB; no shared instance touched. <span class="good">Met.</span></li>
+  <li><strong>Measurement rigor</strong> — server-side timing, warm-up/measured phases, background-activity controls, repeat-and-median with spread, differential A/B comparison. <span class="good">Met.</span></li>
+  <li><strong>No-drift guarantee</strong> — tabular and Laya views derive from one canonical dict; asserted in code and tests. <span class="good">Met.</span></li>
+  <li><strong>Transparency</strong> — every cost component reported raw; reference labels framed as a declared objective, not ground truth; weight sensitivity reported. <span class="good">Met.</span></li>
+  <li><strong>CI-enforced quality</strong> — lint + tests (incl. DB-backed) on every push. <span class="good">Met.</span></li>
+</ul>
+
+<div class="page-break"></div>
+
+<h2>4. Architecture</h2>
+<p>The system is a layered pipeline. Configuration (YAML + SQL) declares the frozen scope; a core
+Python package turns it into a running measurement pipeline; command scripts orchestrate
+end-to-end runs; the outputs are two synchronized dataset views consumed by the learned models in
+later weeks. A single <strong>canonical decision state</strong> feeds both model families, so the
+tabular and Laya inputs cannot drift.</p>
+
+<svg class="diagram" viewBox="0 0 760 430" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial" font-size="11">
+  <defs>
+    <marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L7,3 L0,6 z" fill="#45627a"/>
+    </marker>
+    <style>
+      .box{fill:#eef3f7;stroke:#45627a;stroke-width:1.2;rx:6;}
+      .cfg{fill:#fdf3e2;stroke:#c99a2e;}
+      .core{fill:#e9f2ec;stroke:#3e7d57;}
+      .out{fill:#eae7f6;stroke:#6a5aa6;}
+      .db{fill:#e6eef6;stroke:#2f6db0;}
+      .lbl{fill:#14303f;font-weight:600;}
+      .sub{fill:#4a5b68;font-size:9px;}
+      .edge{stroke:#45627a;stroke-width:1.3;fill:none;marker-end:url(#arr);}
+    </style>
+  </defs>
+
+  <!-- Config layer -->
+  <rect class="box cfg" x="12" y="14" width="200" height="96" rx="6"/>
+  <text class="lbl" x="22" y="32">Config (frozen scope)</text>
+  <text class="sub" x="22" y="48">schema.sql · workload.yaml</text>
+  <text class="sub" x="22" y="62">candidates.yaml · cost_score.yaml</text>
+  <text class="sub" x="22" y="76">scenarios.yaml · baselines.yaml</text>
+  <text class="sub" x="22" y="96">experiment-spec.md (contract)</text>
+
+  <!-- DB -->
+  <rect class="box db" x="560" y="14" width="186" height="96" rx="6"/>
+  <text class="lbl" x="570" y="32">PostgreSQL 16 (disposable)</text>
+  <text class="sub" x="570" y="48">pg_stat_statements</text>
+  <text class="sub" x="570" y="62">autovacuum=off (measured)</text>
+  <text class="sub" x="570" y="78">customers / orders /</text>
+  <text class="sub" x="570" y="92">order_items (PK/FK only)</text>
+
+  <!-- Core package -->
+  <rect class="box core" x="12" y="140" width="734" height="150" rx="6"/>
+  <text class="lbl" x="22" y="158">src/advisor — core pipeline</text>
+
+  <rect class="box" x="26" y="168" width="150" height="46"/>
+  <text class="sub" x="34" y="186">db · schema_loader</text>
+  <text class="sub" x="34" y="200">workload · candidates</text>
+
+  <rect class="box" x="188" y="168" width="150" height="46"/>
+  <text class="sub" x="196" y="186">replay (timing)</text>
+  <text class="sub" x="196" y="200">measurement protocol</text>
+
+  <rect class="box" x="350" y="168" width="150" height="46"/>
+  <text class="sub" x="358" y="186">features (EXPLAIN,</text>
+  <text class="sub" x="358" y="200">stats, index usage)</text>
+
+  <rect class="box" x="512" y="168" width="150" height="46"/>
+  <text class="sub" x="520" y="186">state (canonical dict</text>
+  <text class="sub" x="520" y="200">→ tabular + Laya)</text>
+
+  <rect class="box" x="26" y="226" width="150" height="46"/>
+  <text class="sub" x="34" y="244">cost (score +</text>
+  <text class="sub" x="34" y="258">raw components)</text>
+
+  <rect class="box" x="188" y="226" width="150" height="46"/>
+  <text class="sub" x="196" y="244">scenarios</text>
+  <text class="sub" x="196" y="258">(varied situations)</text>
+
+  <rect class="box" x="350" y="226" width="150" height="46"/>
+  <text class="sub" x="358" y="244">labeler (A/B</text>
+  <text class="sub" x="358" y="258">reference action)</text>
+
+  <rect class="box" x="512" y="226" width="150" height="46"/>
+  <text class="sub" x="520" y="244">baselines ·</text>
+  <text class="sub" x="520" y="258">sensitivity</text>
+
+  <!-- Scripts -->
+  <rect class="box" x="12" y="316" width="360" height="54" rx="6"/>
+  <text class="lbl" x="22" y="334">scripts (orchestration)</text>
+  <text class="sub" x="22" y="352">init_db · run_replay · calibrate_bounds · generate_labels</text>
+
+  <!-- Outputs -->
+  <rect class="box out" x="400" y="316" width="346" height="54" rx="6"/>
+  <text class="lbl" x="410" y="334">Dataset (two synchronized views)</text>
+  <text class="sub" x="410" y="352">data/decisions.csv (tabular) · data/decisions.jsonl (Laya)</text>
+
+  <!-- Future -->
+  <rect class="box" x="12" y="384" width="734" height="34" rx="6" stroke-dasharray="5 4"/>
+  <text class="sub" x="22" y="405">Weeks 4–6 (planned): Random Forest · XGBoost · base + fine-tuned Laya → comparative evaluation (macro-F1, calibration, net cost)</text>
+
+  <!-- edges -->
+  <path class="edge" d="M212 62 L560 62"/>
+  <path class="edge" d="M120 110 L120 140"/>
+  <path class="edge" d="M640 110 L380 140"/>
+  <path class="edge" d="M190 290 L190 316"/>
+  <path class="edge" d="M430 290 L520 316"/>
+  <path class="edge" d="M372 343 L400 343"/>
+  <path class="edge" d="M573 370 L573 384"/>
+</svg>
+<p class="caption">Figure 1. Layered architecture. Declarative config (left) and an isolated
+PostgreSQL instance (right) feed the core pipeline; orchestration scripts produce two synchronized
+dataset views from one canonical decision state. Dashed box = planned Weeks 4–6.</p>
+
+<h3>Key architectural decisions</h3>
+<ul>
+  <li><strong>One canonical decision state, two views.</strong> <code>state.py</code> builds a single
+      dict and derives both the flat tabular row and the Laya <code>{state, questions}</code> payload
+      from it, so the two model families are guaranteed to see identical information.</li>
+  <li><strong>Measurement protocol as a shared contract.</strong> All timing — in the Week-2 replay
+      and the Week-3 labeler — flows through one protocol: server-side <code>pg_stat_statements</code>
+      timing, warm-up then measured phases, background-activity controls, and repeat-and-median with
+      a reported spread.</li>
+  <li><strong>Differential (A/B) labeling.</strong> The labeler measures the same workload on cloned
+      states that differ only by the index, so shared overhead cancels and the index's effect is
+      isolated. Index build cost is timed <em>outside</em> the measured window so it never
+      contaminates write overhead.</li>
+  <li><strong>Declared cost objective, not ground truth.</strong> Reference labels come from an
+      explicit weighted cost score; weight sensitivity is reported so conclusions don't hinge on one
+      arbitrary weighting.</li>
+</ul>
+
+<div class="page-break"></div>
+
+<h2>5. Scope So Far</h2>
+
+<h3>5.1 Research / evaluation methodology</h3>
+<p>The study is deliberately <em>comparative</em>. We do not claim an objective "true" index
+action; instead we define a <strong>reference policy</strong> under a declared cost objective
+(weighted read runtime, write overhead, index storage, build time) and judge every method against
+that same ruler. Evaluation spans two dimensions: action-prediction accuracy (macro-F1, per-action
+precision/recall, probability calibration) and real database outcomes (read runtime, write
+overhead, storage/build cost, net cost vs. no-index and rule-based baselines). A train/test
+<strong>holdout by workload mix</strong> (the <code>shifted</code> mix is held out) prevents train
+and test from sharing a workload balance. Reference labels are produced by controlled, repeated,
+server-side measurement on cloned database states, reported with spread so near-ties are visible
+rather than hidden.</p>
+
+<h3>5.2 Implementation details</h3>
+<ul>
+  <li><strong>Schema &amp; data</strong> — order-processing schema (customers ≈50k, orders ≈500k,
+      order_items ≈2M at full scale), PK/FK only so all candidate indexes start absent; deterministic
+      COPY-based seeding with a tunable <code>scale</code> factor for fast miniature runs.</li>
+  <li><strong>Workload</strong> — 10 parameterized templates (7 read, 3 write) across the three
+      tables; two mixes (<code>baseline</code> 80/20, <code>shifted</code> 60/40) with per-template
+      frequencies; deterministic instance rendering with FK-safe parameter bounds.</li>
+  <li><strong>Replay &amp; timing</strong> — server-side read/write time from a
+      <code>pg_stat_statements</code> before/after diff bucketed by template kind; client wall-clock
+      cross-check (server ≤ client); warm-up + measured phases; CHECKPOINT + VACUUM(ANALYZE) before
+      the window; median-of-repeats with IQR spread.</li>
+  <li><strong>Features</strong> — per candidate: query frequency, estimated selectivity/cardinality,
+      EXPLAIN startup/total cost and plan rows, index existence, observed index scans, index size,
+      and workload write rate.</li>
+  <li><strong>Labeler</strong> — clones state, applies each allowed action, replays under the
+      protocol, scores with the cost objective, records the min-cost reference action; confident
+      clear wins become <code>expected</code> labels, measured near-ties become <code>gold</code>
+      probability distributions.</li>
+  <li><strong>Scenario generator</strong> — varies mix, starting index state (absent &amp; present,
+      so KEEP/DROP are reachable), data scale/seed, and per-template frequency jitter → 64 scenarios
+      × 6 candidates = <strong>384 labeled decisions</strong>.</li>
+  <li><strong>Baselines</strong> — a no-index advisor (never maintains an index) and a transparent
+      rule-based advisor (thresholds in config).</li>
+  <li><strong>Calibration &amp; sensitivity</strong> — <code>calibrate_bounds.py</code> measures real
+      per-component ranges into the cost config; <code>sensitivity.py</code> re-scores labels under
+      alternative weightings with no replay.</li>
+  <li><strong>Quality</strong> — 87 automated tests (DB-backed tests exercise a live PostgreSQL in CI),
+      clean <code>ruff</code> lint, trunk-based Git workflow on GitHub.</li>
+</ul>
+
+<h3>5.3 Requirements implemented thus far</h3>
+<p>All of Weeks 1–3 (requirements <strong>F1–F10</strong> and every non-functional requirement) are
+implemented, tested, and committed — approximately 60% of the project. The remaining functional
+requirements (F11–F12: training the classical models, and evaluating/fine-tuning Laya) are the
+Weeks 4–6 scope.</p>
+
+<h3>5.4 Preliminary results</h3>
+<p>A full generation run produced a <strong>384-row labeled dataset</strong> in both formats, with a
+balanced 192/192 train/test split by mix and all four actions represented:</p>
+<table>
+  <tr><th>Action</th><th>CREATE</th><th>NO-OP</th><th>KEEP</th><th>DROP</th><th>Total</th></tr>
+  <tr><td>Reference-label count</td><td>67</td><td>125</td><td>100</td><td>92</td><td>384</td></tr>
+</table>
+<p>A weight-sensitivity check confirmed the labels are a <em>declared</em> reference rather than an
+artifact of one weighting: re-scoring under a <code>balanced</code> objective shifts a meaningful
+number of labels toward NO-OP, and a <code>write-sensitive</code> objective shifts others — exactly
+the reportable "it depends on what you optimize for" behavior the methodology anticipates.</p>
+
+<div class="callout">
+<strong>Honest limitation (reported, not hidden).</strong> In the current dataset only 12 of 384
+labels are <em>confident</em>; the rest are measured near-ties (the reference action wins within the
+measurement spread). Investigation showed two causes: (1) run-to-run read-timing variance that is
+large relative to the score gap at these data scales, and (2) a one-time index build cost that
+penalizes CREATE against NO-OP within a single measured window. Two fixes are in progress — a
+corrected <code>index_scans_observed</code> feature (it was reading 0 due to PostgreSQL stats-flush
+timing; now populated via a dedicated warm-up connection) and ongoing work on data scale /
+cost-model amortization to make obvious cases confident. These are improvements to label
+<em>confidence</em>, not correctness: the dataset is internally consistent (every reference action
+equals the argmax of its own recorded probabilities) and already suitable for training with the
+<code>gold</code> soft-label path.
+</div>
+
+<div class="page-break"></div>
+
+<h2>6. Prototype (Running Snapshots)</h2>
+
+<h3>6.1 Build the disposable database (one command)</h3>
+<pre>$ python scripts/init_db.py --scale 0.01
+Creating disposable database 'report_demo' ...
+Applying schema (config/schema.sql) ...
+Seeding synthetic data (scale=0.01, seed=257) ...
+
+Table row counts:
+  customers              500
+  orders               5,000
+  order_items         20,000
+
+No candidate (non-PK) indexes present - CREATE/NO-OP/KEEP/DROP all reachable.</pre>
+
+<h3>6.2 Workload replay under the measurement protocol</h3>
+<pre>$ python scripts/run_replay.py --mix baseline --scenario-id demo
+Replaying mix 'baseline' (repeats=3) ...
+  read_runtime   median=0.087965s spread=0.014777s
+  write_overhead median=0.001375s spread=0.000620s
+  server_wall=0.089340s <= client_wall=0.147419s : True
+  per-template medians:
+    [ read] read_order_items_by_unit_price   0.045959s (spread 0.013029s)
+    [ read] read_orders_by_status            0.016834s (spread 0.000564s)
+    [ read] read_orders_by_created_range     0.013539s (spread 0.002510s)
+    [write] write_insert_order               0.000560s (spread 0.000260s)
+    [write] write_update_order_status        0.000443s (spread 0.000040s)
+Wrote scenario artifact: data/demo.json  (6 decision-states)</pre>
+<p class="small">Reads dominate runtime (0.088s) over writes (0.0014s) under the 80/20 mix, and the
+server-side time stays below the client wall-clock cross-check — the protocol behaving as designed.</p>
+
+<h3>6.3 One decision state, two synchronized views</h3>
+<p>For candidate <code>orders.status</code> (index absent ⇒ allowed actions CREATE / NO-OP):</p>
+<pre>TABULAR (scikit-learn / XGBoost row):
+{ "table":"orders","column":"status","index_exists":false,
+  "query_frequency":0.22,"est_selectivity":0.2001,"est_cardinality":5003,
+  "explain_total_cost":106.56,"explain_plan_rows":1001,
+  "index_scans_observed":0,"index_size_bytes":0,"workload_write_rate":0.2 }
+
+LAYA ({state, questions} payload):
+  state:    &lt;same fields, JSON — derived from the same canonical dict&gt;
+  question: { "type":"choice",
+              "criteria": { "CREATE":"Create the single-column index on this column.",
+                            "NO-OP":"Leave the column un-indexed; ..." },
+              "instructions":"...minimize the declared cost objective..." }</pre>
+<p class="small">The Laya <code>criteria</code> are exactly the allowed actions for the current index
+state; both views are re-derived from one dict, and a no-drift assertion guards it in code and tests.</p>
+
+<h3>6.4 Automated quality gate</h3>
+<pre>$ ruff check .      → All checks passed!
+$ pytest            → 87 passed   (DB-backed tests run against a live PostgreSQL 16)</pre>
+
+<h2>7. Next Steps</h2>
+<ol>
+  <li><strong>Finish label-confidence work (bridge into Week 4).</strong> Land the
+      <code>index_scans_observed</code> fix and tune data scale / cost-model build-cost amortization so
+      obvious cases become confident; regenerate the dataset.</li>
+  <li><strong>Week 4 — classical models.</strong> Train Random Forest and boosted-tree (XGBoost)
+      classifiers on the tabular dataset; establish the workload-template / workload-mix holdouts;
+      report macro-F1 and per-action precision/recall.</li>
+  <li><strong>Week 5 — Laya.</strong> Evaluate base Laya on the same decisions, then fine-tune on the
+      <code>laya-train</code> JSONL (expected/gold); try LoRA only if standard fine-tuning is
+      impractical.</li>
+  <li><strong>Week 6 — evaluation &amp; demo.</strong> Repeated end-to-end comparison of all methods on
+      both accuracy and net database cost vs. baselines, calibration analysis, and the final
+      report/demo.</li>
+</ol>
+
+<h2>8. Risks and Mitigation</h2>
+<table>
+  <tr><th>Risk</th><th>Impact</th><th>Mitigation</th></tr>
+  <tr>
+    <td>Measurement noise produces near-tie labels, weakening training signal</td>
+    <td>High</td>
+    <td>Already partly mitigated: repeat-and-median with spread, differential A/B, soft <code>gold</code>
+        labels that encode uncertainty. In progress: larger data scales, more repeats, and build-cost
+        amortization so genuine wins separate from noise.</td>
+  </tr>
+  <tr>
+    <td>Small / imbalanced dataset (384 rows) insufficient to fine-tune Laya</td>
+    <td>Med–High</td>
+    <td>Scenario generator already scales rows via mixes × index-states × scales × seeds × jitter; it can
+        be widened further, and the holdout is by mix to maximize effective coverage.</td>
+  </tr>
+  <tr>
+    <td>Laya fine-tuning tooling / GPU availability (new, less-documented dependency)</td>
+    <td>Medium</td>
+    <td>Laya kept an optional dependency so Weeks 1–3 run without it; fine-tuning targeted at free
+        Colab/Kaggle 2×T4; LoRA is a documented fallback if full fine-tuning is impractical.</td>
+  </tr>
+  <tr>
+    <td>Reference labels depend on a subjective cost weighting</td>
+    <td>Medium</td>
+    <td>Objective is declared and applied equally to all methods; weight-sensitivity analysis reports
+        whether the method ranking is stable, converting the subjectivity into a tested property.</td>
+  </tr>
+  <tr>
+    <td>Per-candidate greedy labels miss index interactions (not a globally optimal set)</td>
+    <td>Low–Med</td>
+    <td>Documented as a scope boundary in the experiment spec; single-column candidates keep the action
+        space tractable for the comparison, which is the study's actual question.</td>
+  </tr>
+  <tr>
+    <td>Environment reproducibility across machines (DB extension, OS timing)</td>
+    <td>Low</td>
+    <td>Dockerized PostgreSQL with pinned image and required flags; CI runs DB-backed tests on every push;
+        timings reported as medians with spread, compared differentially.</td>
+  </tr>
+</table>
+
+<p class="meta" style="margin-top:14px">Repository: index-advisor (GitHub) · experiment contract: <code>docs/experiment-spec.md</code> ·
+weekly plans: <code>plans/</code> · generated with the project's own prototype outputs.</p>
+
+</body>
+</html>

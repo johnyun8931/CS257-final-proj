@@ -1,0 +1,36 @@
+@startuml sequence_label
+skinparam shadowing false
+title Reference-label generation for one candidate (differential A/B)
+
+participant "Labeler" as LB
+participant "DB setup" as DS
+participant "Index DDL" as IDX
+participant "Replay\n(measure)" as RP
+participant "Cost Model" as CM
+database "PostgreSQL" as PG
+
+LB -> DS : seed scenario DB (scale, seed)
+DS -> PG : apply schema + seed data
+LB -> IDX : set start state (present/absent)
+IDX -> PG : CREATE / DROP index
+
+== resulting state: PRESENT ==
+LB -> IDX : build index (timed OUTSIDE window)
+IDX -> PG : CREATE INDEX
+LB -> RP : replay workload
+RP -> PG : warm-up + measured passes
+RP --> LB : read/write medians + spread
+LB -> CM : score(components)
+CM --> LB : cost score (present)
+
+== resulting state: ABSENT ==
+LB -> IDX : drop index
+IDX -> PG : DROP INDEX
+LB -> RP : replay workload
+RP -> PG : warm-up + measured passes
+RP --> LB : read/write medians + spread
+LB -> CM : score(components)
+CM --> LB : cost score (absent)
+
+LB -> LB : reference action = argmin(score)\nconfidence = gap / (gap + spread)
+@enduml

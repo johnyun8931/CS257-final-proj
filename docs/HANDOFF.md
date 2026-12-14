@@ -5,7 +5,7 @@ key decisions already made, and exactly what to do next, with pointers to the
 detailed logs.
 
 Project: *Evaluating Jev-Like Decision Models for Adaptive Index Lifecycle
-Management* (Jeff Huang, John Yun). Repo: `index-advisor` on GitHub
+Management* (John Yun). Repo: `index-advisor` on GitHub
 (`johnyun8931/CS257-final-proj`), trunk-based on `main`.
 
 ---
